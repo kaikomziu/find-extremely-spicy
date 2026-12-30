@@ -24,25 +24,29 @@
 <section id="title" class="screen">
   <h1>Find the<br><span>Extremely spicy</span>🔥</h1>
   <p>ポテチの山から激辛を探し出せ。手掘りから始めて、工場を育てよう。</p>
-  <div class="row">
-    <button id="cont" class="big" hidden>▶ つづきから</button>
-    <button id="new" class="big">🏭 はじめから</button>
-  </div>
-  <div class="row">
-    <button id="quick" class="big">⚡ おまかせマルチ</button>
-    <button id="browse" class="big">🔍 部屋を探す</button>
-  </div>
-  <small>だれでも入れる部屋に参加（名前はほかの人に見えます）</small>
-  <input id="name" maxlength="10" placeholder="なまえ（なくてもOK）" autocomplete="off">
-  <label class="check"><input type="checkbox" id="multi"> 👥 友だちと遊ぶ（6人まで）</label>
-  <button id="fsTitle" class="fsButton sub">⛶ 全画面にする</button>
-  <div id="multiBox" hidden>
-    <div class="row">
-      <input id="code" maxlength="5" placeholder="部屋コード" autocomplete="off" autocapitalize="characters">
-      <button id="join">参加する</button>
+  <div id="menuCards">
+    <div class="box">
+      <h3>🏭 工場を動かす</h3>
+      <button id="cont" class="big primary" hidden>▶ つづきから</button>
+      <button id="new" class="big">はじめから</button>
+      <label class="check"><input type="checkbox" id="multi"> 👥 友だちを呼んで遊ぶ（6人まで）</label>
+      <div id="multiBox" hidden>
+        <small>上のボタンを押すと部屋ができます。参加する人はコードを入れてね</small>
+        <div class="row">
+          <input id="code" maxlength="5" placeholder="部屋コード" autocomplete="off" autocapitalize="characters">
+          <button id="join" class="primary">参加する</button>
+        </div>
+      </div>
     </div>
-    <small>部屋を作るときは「つづきから」か「はじめから」を押してね</small>
+    <div class="box">
+      <h3>🌐 みんなと遊ぶ</h3>
+      <button id="quick" class="big">⚡ おまかせマルチ</button>
+      <button id="browse" class="big">🔍 部屋を探す</button>
+      <input id="name" maxlength="10" placeholder="なまえ（なくてもOK）" autocomplete="off">
+      <small>だれでも入れる部屋です。名前はほかの人に見えます</small>
+    </div>
   </div>
+  <button id="fsTitle" class="fsButton sub">⛶ 全画面にする</button>
   <small id="netMsg"></small>
   <p class="how">WASD：歩く　マウス：見回す　左長押し：つかむ　出荷口に近づくと売れる<br>T：技術ツリー　B：建築　R：回転　X：撤去　E：使う　Esc：メニュー</p>
   <p class="credit">制作：かるわか ／ AI（Claude Code）で作成 ／ <span id="ver"></span></p>
@@ -50,14 +54,16 @@
 
 <!-- プレイ中の表示 -->
 <div id="hud" hidden>
+  <div id="hudLeft">
   <div id="stats">
     <div id="money">¥0</div>
     <div id="carryText"></div>
     <div class="bar"><i id="carryBar"></i></div>
     <div id="info"></div>
   </div>
-  <div id="quest" hidden></div>
   <div id="task" hidden><b>👣 次にやること<button id="taskClose" aria-label="案内を消す">✕</button></b><p id="taskText"></p></div>
+  </div>
+  <div id="quest" hidden></div>
   <div id="sensor" hidden>
     <div id="sensorText"></div>
     <div class="bar"><i id="sensorBar"></i></div>
@@ -69,7 +75,7 @@
   </div>
   <div id="cross"></div>
   <div id="prompt"></div>
-  <button id="next" hidden>🚚 次の山を搬入する</button>
+  <button id="next" class="primary" hidden>🚚 次の山を搬入する</button>
   <div id="buildBar" hidden></div>
   <div id="stick"><div id="knob"></div></div>
   <div id="actions">
@@ -87,7 +93,7 @@
 
 <!-- 技術ツリー -->
 <section id="tech" class="panel" hidden>
-  <header><h2>🌳 技術ツリー</h2><b id="treeMoney"></b><button data-close>✕ 閉じる</button></header>
+  <header><h2>🌳 技術ツリー</h2><small class="legend">緑の枠＝今すぐ解放できる</small><b id="treeMoney"></b><button data-close>✕ 閉じる</button></header>
   <div class="scroll"><div id="tree"></div></div>
 </section>
 
@@ -105,7 +111,7 @@
 <section id="menu" class="screen" hidden>
   <div class="card">
     <h2>休憩中</h2>
-    <button data-close>仕事に戻る</button>
+    <button data-close class="big primary">仕事に戻る</button>
     <div id="roomRow" hidden><button id="roomCode" class="sub"></button></div>
     <button id="help" class="sub">❓ 遊び方</button>
     <button id="mute" class="sub"></button>
@@ -135,7 +141,7 @@
     <p id="guideText"></p>
     <div id="guideList"></div>
     <small id="guideNum"></small>
-    <div class="row"><button id="guidePrev">◀ もどる</button><button id="guideNext">次へ ▶</button></div>
+    <div class="row"><button id="guidePrev">◀ もどる</button><button id="guideNext" class="primary">次へ ▶</button></div>
     <button data-close>閉じる</button>
   </div>
 </section>
@@ -149,7 +155,7 @@
     <p>始祖の激辛は、地上の金の台座に飾られた。<br>初代工場長が隠した「世界でいちばん辛い一枚」は、もう埋もれることはない。</p>
     <p id="endStats" class="fx"></p>
     <p class="credit">Find the Extremely spicy🔥<br>制作：かるわか ／ AI（Claude Code）で作成</p>
-    <button data-close>工場に戻る</button>
+    <button data-close class="primary">工場に戻る</button>
   </div>
 </section>
 

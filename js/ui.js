@@ -22,7 +22,8 @@ export function toast(text) {
 export function hud(sim, me) {
   $('money').textContent = yen(sim.money);
   const cap = sim.capacity();
-  $('carryText').textContent = `持っている量 ${me.carry} / ${cap} 枚`;
+  $('carryText').textContent = `持っている量 ${me.carry} / ${cap} 枚${me.carry >= cap ? '　満タン！' : ''}`;
+  $('carryText').classList.toggle('full', me.carry >= cap);
   $('carryBar').style.width = `${Math.min(100, (me.carry / cap) * 100)}%`;
   const power = sim.power();
   const lines = [
