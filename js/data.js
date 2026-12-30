@@ -1,5 +1,5 @@
 // ゲーム全体の定数。版を上げるときはここと CHANGELOG.md・README.md を揃える
-export const VERSION = 'v0.8.0';
+export const VERSION = 'v0.9.0';
 
 // 激辛ポテチの図鑑。飾り棚に置くと fx の効果がつく
 export const SPICY = [
@@ -12,6 +12,13 @@ export const SPICY = [
   { id: 'jolokia', name: '噴火ジョロキア', color: 0xb00c0c, weight: 6, rare: 'スーパーレア', heat: 85, fx: '大噴火：Fキーで狙った所を吹き飛ばす', desc: '胃の中に火山ができる。' },
   { id: 'gold', name: '黄金七味', color: 0xffd23a, weight: 3, rare: 'レジェンド', heat: 90, metal: true, fx: '黄金の舌：売値が1.25倍', desc: '一枚で人生が少し豪華になる。' },
   { id: 'reaper', name: '死神リーパー', color: 0x1c0000, glow: 0xff1a00, weight: 1.6, rare: 'レジェンド', heat: 100, fx: '地獄の火柱：ときどき激辛の場所に火柱が立つ', desc: '伝説の一枚。覚悟はいいか。' },
+  // ここから下は畑でしか育たない品種。from の2つを持っていれば植えられる（grow は秒）
+  { id: 'thunder', name: '雷神山椒', color: 0xfff23a, weight: 0, rare: '品種', heat: 55, from: ['sansho', 'aotou'], grow: 150, cost: 100000, fx: '雷の足：歩く速さが1.5倍', desc: 'かじると足が勝手に走り出す。' },
+  { id: 'storm', name: '嵐のブルー', color: 0x35e0e0, weight: 0, rare: '品種', heat: 70, from: ['bluefire', 'sansho'], grow: 210, cost: 250000, fx: '嵐の発電：使える電力が1.3倍', desc: '近づくと髪の毛が逆立つ。' },
+  { id: 'phoenix', name: '不死鳥チリ', color: 0xff3c6e, weight: 0, rare: '品種', heat: 95, from: ['habanero', 'jolokia'], grow: 240, cost: 400000, fx: '不死鳥の腕：手でつかむ量が2倍', desc: '燃え尽きても、また辛くなる。' },
+  { id: 'dawn', name: '暁わさび', color: 0xff9ad5, weight: 0, rare: '品種', heat: 75, from: ['gold', 'wasabi'], grow: 300, cost: 600000, fx: '豊穣：畑の育ちが2倍速い', desc: '朝日を浴びると、ツーンと甘い。' },
+  { id: 'crown', name: '王冠七味', color: 0xfff6c0, weight: 0, rare: '品種', heat: 92, metal: true, from: ['gold', 'mala'], grow: 360, cost: 900000, fx: '王の舌：注文の報酬が1.5倍', desc: '王様だけが許された一枚。' },
+  { id: 'abyss', name: '深淵ペッパー', color: 0x2a0a4a, glow: 0x9a3aff, weight: 0, rare: '品種', heat: 120, from: ['reaper', 'jolokia'], grow: 420, cost: 1500000, fx: '深淵の一撃：牛乳の威力が2倍', desc: '見つめていると、向こうも見つめてくる。' },
 ];
 export const byId = id => SPICY.find(s => s.id === id);
 export const SLOTS = 6;
@@ -19,7 +26,9 @@ export const STANDS = { plate: 'お皿', frame: '金の台座', case: 'ガラス
 
 // 技術ツリー。col=分野、row=深さ。cost は Lv1 の値段で、Lv が上がるごとに grow 倍
 const T = (id, name, col, row, cost, max, grow, req, desc) => ({ id, name, col, row, cost, max, grow, req, desc });
-export const BRANCHES = ['手作業', '体力', '探知', '販売', '搬送', '自動化', '加工', '電力'];
+// 結末のあとにだけ解放できる技術
+const E = (...args) => ({ ...T(...args), end: true });
+export const BRANCHES = ['手作業', '体力', '探知', '販売', '搬送', '自動化', '加工', '電力', '畑', '対決', '商売'];
 export const TECH = [
   T('hand', '大きな手', 0, 0, 60, 8, 1.7, [], '一度につかむ量 +4枚'),
   T('quick', '手さばき', 0, 1, 150, 8, 1.75, ['hand'], 'つかむ間隔が短くなる'),
@@ -58,6 +67,25 @@ export const TECH = [
   T('gen', '廃チップ発電機', 7, 0, 3000, 1, 1, ['arm'], '建築：チップを燃やして電力を作る'),
   T('gencap', '高効率タービン', 7, 1, 6000, 6, 2, ['gen'], '発電量 +30%'),
   T('eco', '省エネ配線', 7, 2, 12000, 5, 2.2, ['gencap'], '消費電力 -8%'),
+
+  T('gloves', '熟練の手袋', 0, 5, 600000, 3, 2.5, ['vacuum'], 'つかむ量 +30%'),
+  T('shoes', 'ローラーシューズ', 1, 4, 150000, 1, 1, ['forklift'], '歩く速さ +20%'),
+  T('radar', '全域レーダー', 2, 4, 200000, 1, 1, ['luck'], '激辛のある向きが、いつも矢印で出る'),
+  T('shop', '直営店', 3, 3, 800000, 5, 2.2, ['export'], '何もしなくても毎秒お金が入る'),
+  T('express', '超特急ベルト', 4, 2, 250000, 1, 1, ['motor'], 'ベルトがさらに1.5倍速い'),
+  T('blade', '強化刃', 5, 5, 900000, 3, 2.5, ['excavator'], 'アームと掘削機の掘る量 +25%'),
+  T('chef', '職人の監修', 6, 4, 200000, 3, 2.4, ['boxer'], '箱の価値 +30%'),
+  T('solar', '屋上ソーラー', 7, 3, 80000, 5, 2.2, ['eco'], '発電機なしで電力 +40kW'),
+
+  E('plots', '畑を広げる', 8, 0, 300000, 3, 2.5, [], '畑が1区画ふえる'),
+  E('soil', '特製肥料', 8, 1, 500000, 4, 2, ['plots'], '品種の育つ時間 -15%'),
+  E('twin', '二毛作', 8, 2, 2000000, 1, 1, ['soil'], '収穫が2枚になる'),
+  E('bottle', '大きな牛乳瓶', 9, 0, 300000, 3, 2, [], '持てる牛乳 +3本'),
+  E('icemilk', '氷入り牛乳', 9, 1, 600000, 5, 2, ['bottle'], '牛乳の威力 +30%'),
+  E('boots', '安定ブーツ', 9, 2, 1500000, 1, 1, ['icemilk'], 'ぶつかっても牛乳を落とさない'),
+  E('desk', '営業部', 10, 0, 400000, 2, 3, [], '注文の枠 +1'),
+  E('courier', '速達便', 10, 1, 600000, 3, 2, ['desk'], '注文の制限時間 +30%'),
+  E('ads', '宣伝部', 10, 2, 900000, 3, 2.2, ['courier'], '注文の報酬 +25%'),
 ];
 
 // 建築できる機械。tech を取ると建てられる

@@ -2,6 +2,7 @@
 import { SPICY, TECH, MACHINES, SLOTS, STANDS } from './data.js';
 import { newQuest, questCommand, questTick, HATCH } from './quest.js';
 import { newEnd, endCommand, endTick, onShip, activeRecipe, rankMul } from './endgame.js';
+import { extraTick, trophyCount } from './extra.js';
 
 export const GRID = 56, CELL = 0.28, LAYER = 0.09, CHIPS = 3;  // CHIPS = 1段あたりの枚数
 export const PILE_X = 0, PILE_Z = -5;
@@ -67,6 +68,7 @@ export class Sim {
     let n = 6 + this.lv('hand') * 4 + this.lv('tongs') * 20;
     if (this.lv('scoop')) n *= 2;
     if (this.lv('vacuum')) n *= 3;
+    n *= (1 + this.lv('gloves') * 0.3) * (this.hasFx('phoenix') ? 2 : 1);
     return Math.round(n * (this.hasFx('habanero') ? 1.5 : 1));
   }
   grabDelay() { return Math.max(0.12, 0.55 * Math.pow(0.88, this.lv('quick'))) * (this.lv('vacuum') ? 0.6 : 1); }
@@ -76,18 +78,18 @@ export class Sim {
     if (this.lv('cart')) n *= 3;
     return n + this.lv('forklift') * 1500;
   }
-  walkSpeed(fx) { return 3.4 * (1 + this.lv('walk') * 0.08) * (fx.includes('sansho') ? 1.25 : 1); }
+  walkSpeed(fx) { return 3.4 * (1 + this.lv('walk') * 0.08) * (1 + this.lv('shoes') * 0.2) * (fx.includes('sansho') ? 1.25 : 1) * (fx.includes('thunder') ? 1.5 : 1); }
   priceMul() {
     return (1 + this.lv('price') * 0.1) * (1 + this.lv('brand') * 0.25) * (1 + this.lv('export') * 0.5)
-      * Math.pow(1.6, this.tier) * (this.hasFx('gold') ? 1.25 : 1) * rankMul(this.end.fame);
+      * Math.pow(1.6, this.tier) * (this.hasFx('gold') ? 1.25 : 1) * rankMul(this.end.fame) * (1 + trophyCount(this) * 0.1);
   }
-  beltSpeed() { return (0.8 + this.lv('motor') * 0.3) * (this.hasFx('bluefire') ? 1.2 : 1); }
+  beltSpeed() { return (0.8 + this.lv('motor') * 0.3) * (this.lv('express') ? 1.5 : 1) * (this.hasFx('bluefire') ? 1.2 : 1); }
   armRange(type) { return (type === 'excavator' ? 4.5 : 1.9) + this.lv('armreach') * 0.6; }
   armPeriod(type) { return (type === 'excavator' ? 0.7 : 2.2) * Math.pow(0.88, this.lv('armspd')); }
-  armAmount(type) { return (type === 'excavator' ? 60 : 12) + this.lv('armload') * (type === 'excavator' ? 15 : 5); }
+  armAmount(type) { return Math.round(((type === 'excavator' ? 60 : 12) + this.lv('armload') * (type === 'excavator' ? 15 : 5)) * (1 + this.lv('blade') * 0.25)); }
 
   techCost(t) { return Math.round(t.cost * Math.pow(t.grow, this.lv(t.id))); }
-  techOpen(t) { return t.req.every(r => this.lv(r) > 0); }
+  techOpen(t) { return (!t.end || this.quest.done) && t.req.every(r => this.lv(r) > 0); }
 
   // ---- 山 ----
   newPile() {
@@ -327,6 +329,7 @@ export class Sim {
       if (m.type === 'generator' && m.fuel > 0) supply += 80 * (1 + this.lv('gencap') * 0.3);
     }
     demand *= 1 - this.lv('eco') * 0.08;
+    supply = (supply + this.lv('solar') * 40) * (this.hasFx('storm') ? 1.3 : 1);
     return { supply: Math.round(supply), demand: Math.round(demand), eff: demand > supply ? supply / demand : 1 };
   }
 
@@ -335,6 +338,13 @@ export class Sim {
     this.stats.time += dt;
     questTick(this, dt);
     endTick(this, dt);
+    extraTick(this, dt);
+    // 直営店の売上は1秒ごとにまとめて入れる
+    if (this.lv('shop') && (this.shopWait = (this.shopWait ?? 0) + dt) >= 1) {
+      const money = Math.round(this.lv('shop') * 100 * this.priceMul() * this.shopWait);
+      this.shopWait = 0;
+      this.earn(money, 0);
+    }
     if ((this.checkWait -= dt) <= 0) { this.checkWait = 1; this.checkCleared(); }
     for (const p of Object.values(this.players)) {
       p.wait -= dt;
@@ -458,7 +468,7 @@ export class Sim {
       return it;
     }
     if (m.type === 'bagger' && it.k === 'chips') return this.pack(m, it, it.n, 40, 'bag', 2.5 * (1 + this.lv('bagval') * 0.2));
-    if (m.type === 'boxer' && it.k === 'bag') return this.pack(m, it, 1, 6, 'box', 1.6);
+    if (m.type === 'boxer' && it.k === 'bag') return this.pack(m, it, 1, 6, 'box', 1.6 * (1 + this.lv('chef') * 0.3));
     return it;
   }
 

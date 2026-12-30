@@ -50,7 +50,8 @@ const under = buildUnder(scene, touch, surface);
 camera.add(under.held);
 const bossView = buildBoss(surface);
 // 棚の飾りと研究所の味、どちらかにあれば効果が出る
-const fxOn = id => sim.hasFx(id);
+const fxOn = id => sim.hasFx(id) || (id === 'mala' && !!sim.lv('radar'));   // 全域レーダーは矢印がいつも出る
+const milkMax = () => MILK_MAX + sim.lv('bottle') * 3;
 under.held.position.set(0, -0.22, -0.55);
 
 const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.09, 4), new THREE.MeshBasicMaterial({ color: 0xd14bff, depthTest: false }));
@@ -241,6 +242,8 @@ function leave(message) {
 
 // ---- 出来事 ----
 function onEvent(e) {
+  if (e.e === 'harvest') return harvested(e);
+  if (e.e === 'trophy') return trophy(e);
   const mine = e.to === undefined || e.to === myId;
   if (e.e === 'grab' && mine) { sfx.crunch(); hands.swing(); }
   else if (e.e === 'sell' && mine) { sfx.coin(); toast(`出荷 +${yen(e.money)}`); }
@@ -280,6 +283,21 @@ function found(type, by) {
 }
 
 // ---- 暴走ポテチ ----
+// 畑の収穫と品評会の受賞
+function harvested(e) {
+  sfx.found();
+  save.count[e.type] = (save.count[e.type] || 0) + e.n;
+  store();
+  toast(`🌶 ${byId(e.type).name} を収穫した！${e.n > 1 ? `（${e.n}枚）` : ''}`);
+}
+function trophy(e) {
+  sfx.found();
+  toast(`🏅 ${e.name}の賞を受賞！ +${yen(e.reward)}`);
+  if (!e.all) return;
+  openPanel('memo');
+  $('memoTitle').textContent = '👑 激辛王';
+  $('memoText').textContent = '5人の審査員すべてが、この工場を認めた。\nここは、世界でいちばん辛いポテチ工場だ。\n\n制作：かるわか ／ AI（Claude Code）で作成';
+}
 function bossEvent(e) {
   if (e.kind === 'start') { milk = 0; safe = 3; shake = 0.5; sfx.boom(); toast('👹 始祖が目を覚ました！ 牛乳タンクで牛乳を持とう'); }
   else if (e.kind === 'lose') { milk = 0; toast('時間切れ…始祖は眠りに戻った'); }
@@ -287,8 +305,8 @@ function bossEvent(e) {
 }
 const nearTank = () => sim.end.boss.active && !below && TANKS.some(t => Math.hypot(pos.x - t.x, pos.z - t.z) < 2.2);
 function fillMilk() {
-  if (milk === MILK_MAX) return;
-  milk = MILK_MAX;
+  if (milk >= milkMax()) return;
+  milk = milkMax();
   sfx.coin();
 }
 function throwMilk() {
@@ -309,7 +327,7 @@ function bossContact(dt) {
   const dx = pos.x - b.x, dz = pos.z - b.z, d = Math.hypot(dx, dz);
   if (d > 1.9) return;
   safe = 2.5;
-  milk = 0;
+  if (!sim.lv('boots')) milk = 0;
   shake = 0.5;
   const limit = ROOM - 0.6;
   pos.x = Math.max(-limit, Math.min(limit, pos.x + (dx / (d || 1)) * 4));
@@ -404,7 +422,7 @@ function nearShipper() {
 function act(first) {
   if (below) { if (first && aim.spot) interact(aim.spot); return; }
   if (sim.end.boss.active) {
-    if (first && nearTank() && milk < MILK_MAX) return fillMilk();
+    if (first && nearTank() && milk < milkMax()) return fillMilk();
     if (milk > 0 && !build) { if (first) throwMilk(); return; }
   }
   if (build) return placeAim(first);
@@ -976,7 +994,7 @@ function armTrouble() {
 function prompt() {
   let text = '';
   if (below) text = aim.spot ? `${touch ? '掴む' : 'クリック'}：${aim.spot.text}` : '';
-  else if (nearTank() && milk < MILK_MAX) text = `${touch ? '使う' : 'E'}：牛乳を持つ`;
+  else if (nearTank() && milk < milkMax()) text = `${touch ? '使う' : 'E'}：牛乳を持つ`;
   else if (sim.end.boss.active && milk > 0) text = `${touch ? '掴む' : 'クリック'}：牛乳を投げる（残り ${milk}）`;
   else if (nearHatch()) text = `${touch ? '使う' : 'E'}：地下へ降りる`;
   else if (build) text = `${MACHINES[build].name} ${yen(MACHINES[build].cost)}${touch ? '' : '　クリック：建てる　R：回転　X：撤去　B：やめる'}`;

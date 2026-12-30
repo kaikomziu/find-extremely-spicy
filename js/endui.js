@@ -1,6 +1,7 @@
 // 事務所の画面（注文・研究所・対決）
 import { SPICY, byId } from './data.js';
 import { $, yen } from './ui.js';
+import { HYBRIDS, JUDGES, plotCount, growSpeed, canPlant, trophyCount, trophyReward } from './extra.js';
 import { RANKS, rankOf, rankMul, KIND_NAME, FLAVOR_NAME, researchCost, recipeMul, bossHp } from './endgame.js';
 
 const el = (tag, cls, text) => {
@@ -19,6 +20,7 @@ const button = (text, onClick, disabled = false) => {
 let tab = 'orders';
 let key = '';
 const chosen = [];          // 研究所で選んでいる材料
+let seed = HYBRIDS[0].id;   // 畑で次に植える品種
 let draftName = '';
 
 export function resetOffice() { key = ''; }
@@ -26,12 +28,22 @@ export function resetOffice() { key = ''; }
 export function office(sim, found, send, startBoss) {
   const e = sim.end;
   const cost = researchCost(sim);
-  const k = [tab, e.orders.map(o => o.id), e.recipes.length, e.active, e.boss.active, e.boss.level, e.fame, chosen, sim.money >= cost, found.join()].join('|');
+  const k = [tab, e.orders.map(o => o.id), e.recipes.length, e.active, e.boss.active, e.boss.level, e.fame, chosen, sim.money >= cost, found.join(),
+    seed, plotCount(sim), JSON.stringify(e.farm.plots.map(p => p && [p.id, p.left > 0])), JSON.stringify(e.trophies),
+    HYBRIDS.map(s => +(sim.money >= s.cost) + +canPlant(sim, s)).join(''), JUDGES.map(j => +(j.now(sim) >= j.need)).join('')].join('|');
   if (k !== key) {
     key = k;
     build(sim, found, send, startBoss);
   }
   // 数字だけは作り直さずに更新する（作り直すと押せなくなるため）
+  e.farm.plots.forEach((p, i) => {
+    const t = $(`plot${i}`);
+    if (t && p) t.textContent = p.left > 0 ? `あと ${Math.floor(p.left / growSpeed(sim) / 60)}:${String(Math.floor((p.left / growSpeed(sim)) % 60)).padStart(2, '0')}` : '収穫できる！';
+  });
+  for (const j of JUDGES) {
+    const t = $(`judge${j.id}`);
+    if (t) t.textContent = e.trophies[j.id] ? '🏅 受賞' : `${Math.min(j.now(sim), j.need)} / ${j.need}`;
+  }
   for (const o of e.orders) {
     const p = $(`order${o.id}`);
     if (p) p.textContent = `${o.got} / ${o.need}　残り ${Math.floor(o.left / 60)}:${String(Math.floor(o.left % 60)).padStart(2, '0')}`;
@@ -44,7 +56,7 @@ function build(sim, found, send, startBoss) {
   const redraw =() => { key = ''; office(sim, found, send, startBoss); };
   const tabs = $('officeTabs');
   tabs.textContent = '';
-  for (const [id, name] of [['orders', '📦 注文'], ['lab', '🧪 研究所'], ['boss', '👹 対決']]) {
+  for (const [id, name] of [['orders', '📦 注文'], ['lab', '🧪 研究所'], ['farm', '🌱 畑'], ['boss', '👹 対決'], ['contest', '🏅 品評会']]) {
     const b = button(name, () => { tab = id; redraw(); });
     b.classList.toggle('on', tab === id);
     tabs.append(b);
@@ -101,6 +113,45 @@ function build(sim, found, send, startBoss) {
         chosen.length = 0;
         draftName = '';
       }, sim.money < cost));
+    }
+    return;
+  }
+
+  if (tab === 'farm') {
+    body.append(el('p', 'note steps', '① 下の一覧から育てる品種を選ぶ\n② 空いている畑の「植える」を押す（お金がかかる）\n③ 時間がたったら「収穫」→ 棚に飾ると新しい効果'));
+    for (let i = 0; i < plotCount(sim); i++) {
+      const p = e.farm.plots[i];
+      const c = el('div', 'order');
+      c.append(el('b', '', `畑${i + 1}　${p ? byId(p.id).name : '（空き）'}`));
+      const state = el('span', '', p ? '' : `${byId(seed).name}を植えられます`);
+      state.id = `plot${i}`;
+      const s = byId(seed);
+      c.append(state, p
+        ? button('収穫', () => send({ a: 'harvest', plot: i }), p.left > 0)
+        : button(`植える ${yen(s.cost)}`, () => send({ a: 'plant', plot: i, id: seed }), !canPlant(sim, s) || sim.money < s.cost));
+      body.append(c);
+    }
+    body.append(el('h3', '', '品種を選ぶ'));
+    for (const s of HYBRIDS) {
+      const parents = s.from.map(id => (found.includes(id) ? byId(id).name : '？？？')).join('＋');
+      const b = button(`${found.includes(s.id) ? '✅ ' : ''}${s.name}（${parents}）\n${s.fx}　${yen(s.cost)}・${Math.round(s.grow / 60 * 10) / 10}分`,
+        () => { seed = s.id; redraw(); }, !canPlant(sim, s));
+      b.classList.add('seed');
+      b.classList.toggle('on', seed === s.id);
+      body.append(b);
+    }
+    return;
+  }
+
+  if (tab === 'contest') {
+    body.append(el('p', 'note steps', `審査員の条件を満たして「受賞する」を押すと、お金とトロフィーがもらえる。\nトロフィー1つにつき、すべての売値 +10%（今 ${trophyCount(sim)} / ${JUDGES.length}）`));
+    for (const j of JUDGES) {
+      const c = el('div', 'order');
+      c.append(el('b', '', j.name), el('small', '', j.want));
+      const state = el('span');
+      state.id = `judge${j.id}`;
+      c.append(state, button(e.trophies[j.id] ? '受賞済み' : `受賞する ${yen(trophyReward(sim))}`, () => send({ a: 'claim', id: j.id }), !!e.trophies[j.id] || j.now(sim) < j.need));
+      body.append(c);
     }
     return;
   }

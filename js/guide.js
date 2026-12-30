@@ -1,5 +1,5 @@
 // 遊び方の案内。左上の「次にやること」と、新しい物が解放されたときの説明
-import { TECH } from './data.js';
+import { TECH, byId } from './data.js';
 import { save, store } from './save.js';
 import { $ } from './ui.js';
 
@@ -13,6 +13,15 @@ const steps = touch => [
   { done: sim => sim.lv('arm'), text: '技術の「コンベア図面」→「掘削アーム」を解放して、自動化する' },
   { done: sim => [...sim.machines.values()].some(m => m.type === 'arm' || m.type === 'excavator'), text: '「🔧建築」で、山のすぐそばに掘削アームを置く' },
   { done: sim => sim.quest.open, text: '山を削り切り、激辛を全部回収すると…？' },
+];
+
+// 結末のあとの手順
+const endSteps = [
+  { done: sim => sim.end.filled, text: '「🏢事務所」の📦注文を見て、条件どおりに出荷して1件やりとげる' },
+  { done: sim => Object.keys(sim.end.farm.grown).length || sim.end.farm.plots.some(Boolean), text: '事務所の🌱畑で、品種を選んで植える' },
+  { done: sim => Object.keys(sim.end.farm.grown).length, text: '育ったら🌱畑で「収穫」する' },
+  { done: sim => sim.slots.some(id => id && byId(id)?.from), text: '収穫した品種を、飾り棚に飾る（棚に近づいて「使う」）' },
+  { done: sim => Object.keys(sim.end.trophies).length, text: '🏅品評会の条件を1つ満たして、トロフィーをもらう' },
 ];
 
 // 解放されたときの説明。quiet は、前から解放済みの人には自動で出さないもの
@@ -40,10 +49,18 @@ const GUIDES = [
     '山があった場所の床に扉があります。\n扉を狙って「使う」で、地下へ降りられます。\n\n地下では、画面の上に「次にやること」が出ます。紙を見つけたら読んでください。ヒントが書いてあります。',
   ] },
   { id: 'office', when: sim => sim.quest.done, title: '🏢 事務所が解放された', pages: [
-    '地下の結末を見た工場には、事務所ができます。\n右上の「🏢事務所」で開きます（PC は O キー）。\n\nできることは3つ。\n📦 注文　🧪 研究所　👹 対決\n\nやらなくても大丈夫。好きなものから遊べます。',
+    '地下の結末を見た工場には、事務所ができます。\n右上の「🏢事務所」で開きます（PC は O キー）。\n\nできることは5つ。\n📦 注文　🧪 研究所　🌱 畑　👹 対決　🏅 品評会\n\nやらなくても大丈夫。好きなものから遊べます。',
     '📦 注文（いちばん簡単）\n\n① お客さんの注文が3つ出ています\n② いつも通り出荷するだけで、条件の合う注文に数えられます\n③ 数がそろうと、報酬と「評判」がもらえます\n\n評判が上がると、全部の売値が上がります。\n無理な注文は「断る」と別の注文になります。\n山が無い時は「次の山を搬入」してください。',
     '🧪 研究所（自分の味を作る）\n\n① 持っている激辛を2つ選びます\n② 名前をつけて「開発する」（お金がかかります）\n\n作った味は、2つの激辛の効果が飾らなくても全員に出ます。\n味付け機を通すと、売値も上がります。',
     '👹 対決（ボス戦）\n\n① 「始祖を起こす」を押す\n② 左右の手前にある牛乳タンクで「使う」→ 牛乳を持つ\n③ 暴れるポテチを狙って「掴む」で投げる\n\n制限時間は3分。掘削アームの近くに来ると機械も殴ります。\n負けても何も減りません。',
+  ] },
+  { id: 'more', when: sim => sim.quest.done, title: '🌱 畑・品評会・新しい技術', pages: [
+    '🌱 激辛畑（事務所の中）\n\n① 材料の激辛を2つとも持っている品種を選ぶ\n② 「植える」を押して待つ\n③ 「収穫」して棚に飾る\n\n畑でしか手に入らない、強い効果の激辛が6種類あります。',
+    '🏅 品評会（事務所の中）\n\n5人の審査員がいます。条件を満たして「受賞する」を押すと、お金とトロフィーがもらえます。\nトロフィー1つで売値が+10%。\n\n5つ全部そろえると…？',
+    '🌳 技術ツリーが広がった\n\n右へスクロールすると「畑」「対決」「商売」の列があります。\nほかの列にも、下に新しい技術が増えています。',
+  ] },
+  { id: 'hybrid', when: sim => Object.keys(sim.end.farm.grown).length, title: '🌶 品種を収穫した', pages: [
+    '品種も、ほかの激辛と同じように飾れます。\n棚に飾っている間だけ効果が出ます。\n\n研究所の材料にも使えます。',
   ] },
 ];
 
@@ -77,7 +94,8 @@ export function enterGuide(sim) {
 
 // 定期的に呼ぶ。busy は画面を開いているときや建築中。新しい説明があれば open() で出す
 export function updateGuide(sim, player, { below, busy, open }) {
-  const step = below || save.guideOff || sim.quest.open ? undefined : list.find(s => !s.done(sim, player));
+  const todo = sim.quest.done ? endSteps : sim.quest.open ? [] : list;
+  const step = below || save.guideOff ? undefined : todo.find(s => !s.done(sim, player));
   $('task').hidden = !step;
   if (step && $('taskText').textContent !== step.text) $('taskText').textContent = step.text;
   if (busy) return;

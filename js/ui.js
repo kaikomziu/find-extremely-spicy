@@ -54,14 +54,14 @@ export function buildBar(sim, selected, pick) {
 const W = 132, H = 92, GX = 14, GY = 30;
 let treeKey = '';
 export function techTree(sim, buy) {
-  const k = JSON.stringify(sim.tech) + TECH.map(t => +(sim.money >= sim.techCost(t))).join('');
+  const k = JSON.stringify(sim.tech) + sim.quest.done + TECH.map(t => +(sim.money >= sim.techCost(t))).join('');
   $('treeMoney').textContent = yen(sim.money);
   if (k === treeKey) return;
   treeKey = k;
   const box = $('tree');
   box.textContent = '';
   const pos = t => ({ x: t.col * (W + GX), y: t.row * (H + GY) + 26 });
-  const width = BRANCHES.length * (W + GX), height = 5 * (H + GY) + 26;
+  const width = BRANCHES.length * (W + GX), height = (Math.max(...TECH.map(t => t.row)) + 1) * (H + GY) + 26;
   box.style.width = `${width}px`;
   box.style.height = `${height}px`;
   const NS = 'http://www.w3.org/2000/svg';
@@ -87,7 +87,7 @@ export function techTree(sim, buy) {
     const b = el('button', `node ${max ? 'max' : can ? 'can' : open ? '' : 'locked'} ${lv ? 'owned' : ''}`);
     b.style.cssText = `left:${pos(t).x}px;top:${pos(t).y}px;width:${W}px;height:${H}px`;
     b.append(el('b', '', t.name), el('small', '', t.desc),
-      el('span', '', max ? '完了' : `${t.max > 1 ? `Lv${lv}/${t.max}　` : ''}${yen(sim.techCost(t))}`));
+      el('span', '', max ? '完了' : t.end && !sim.quest.done ? '🔒 結末のあと' : `${t.max > 1 ? `Lv${lv}/${t.max}　` : ''}${yen(sim.techCost(t))}`));
     b.onclick = () => buy(t.id);
     box.append(b);
   }
