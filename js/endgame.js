@@ -58,7 +58,7 @@ export function makeOrder(sim) {
 // 出荷口に届いた品物を注文にあてる（古い注文から）
 export function onShip(sim, item) {
   const e = sim.end;
-  if (!sim.quest.done) return;
+  if (!sim.quest.done || !e.officeOn) return;
   const kind = item.k;
   const amount = kind === 'chips' ? item.n : 1;
   const o = e.orders.find(x => x.kind === kind && (x.f === 0 || x.f === (item.f ?? 0)));
@@ -79,6 +79,10 @@ export function endCommand(sim, pid, c) {
   const e = sim.end;
   if (!sim.quest.done) return;
   switch (c.a) {
+    // 事務所を一度開いた工場だけ、注文が始まる
+    case 'open':
+      e.officeOn = true;
+      break;
     case 'plant': case 'harvest': case 'claim':
       extraCommand(sim, c);
       break;
@@ -141,7 +145,7 @@ export function endTick(sim, dt) {
   for (const p of Object.values(sim.players)) if (p.throwWait > 0) p.throwWait -= dt;
   for (let i = e.orders.length - 1; i >= 0; i--) if ((e.orders[i].left -= dt) <= 0) e.orders.splice(i, 1);
   storyTick(sim);
-  while (e.orders.length < 3 + sim.lv('desk')) e.orders.push(makeOrder(sim));
+  if (e.officeOn) while (e.orders.length < 3 + sim.lv('desk')) e.orders.push(makeOrder(sim));
 
   const b = e.boss;
   if (!b.active) return;

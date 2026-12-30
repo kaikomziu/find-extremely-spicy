@@ -71,11 +71,11 @@
   <div id="topRight">
     <button id="techBtn">🌳 技術<kbd>T</kbd></button>
     <button id="buildBtn" hidden>🔧 建築<kbd>B</kbd></button>
-    <button id="inviteBtn" hidden>🔗 招待</button><button id="storyBtn" hidden aria-label="物語を読み返す">📖</button><button id="officeBtn" hidden>🏢 事務所</button><button id="fsBtn" class="fsButton" aria-label="全画面">⛶</button><button id="menuBtn">☰</button>
+    <button id="inviteBtn" hidden>🔗 招待</button><button id="storyBtn" hidden aria-label="物語を読み返す">📖</button><button id="fsBtn" class="fsButton" aria-label="全画面">⛶</button><button id="menuBtn">☰</button>
   </div>
   <div id="cross"></div>
   <div id="prompt"></div>
-  <button id="next" class="primary" hidden>🚚 次の山を搬入する</button>
+  <button id="next" class="primary" hidden>⛏ 次を掘る</button>
   <div id="buildBar" hidden></div>
   <div id="stick"><div id="knob"></div></div>
   <div id="actions">
@@ -83,6 +83,8 @@
       <button id="rotBtn">⟳ 回転</button>
       <button id="delBtn">🗑 撤去</button>
     </div>
+    <button id="dynBtn" hidden>🧨<kbd>G</kbd></button>
+    <button id="probeBtn" hidden>🔦<kbd>V</kbd></button>
     <button id="boomBtn" hidden>🌋<kbd>F</kbd></button>
     <button id="xrayBtn" hidden>👀<kbd>Q</kbd></button>
     <button id="useBtn" class="touchOnly">使う</button>
@@ -104,6 +106,8 @@
     <p>台を選んでから、下の激辛を押すと飾れます。<b>飾っている間だけ効果が出ます。</b></p>
     <div id="slots"></div>
     <div id="inventory"></div>
+    <h3>⛏ 掘り出した物</h3>
+    <div id="relics"></div>
   </div>
 </section>
 
@@ -114,6 +118,7 @@
     <button data-close class="big primary">仕事に戻る</button>
     <div id="roomRow" hidden><button id="roomCode" class="sub"></button></div>
     <button id="help" class="sub">❓ 遊び方</button>
+    <button id="officeBtn" class="sub" hidden>🏢 事務所（おまけ）</button>
     <button id="mute" class="sub"></button>
     <button id="quit" class="sub">タイトルへ（自動で保存）</button>
   </div>
@@ -124,6 +129,11 @@
   <header><h2>🏢 事務所</h2><button data-close>✕ 閉じる</button></header>
   <div id="officeTabs" class="tabs"></div>
   <div id="officeBody" class="scroll"></div>
+</section>
+
+<section id="mountain" class="panel" hidden>
+  <header><h2>⛏ 次はどこを掘る？</h2><button data-close>✕ 閉じる</button></header>
+  <div id="mountainList" class="scroll"></div>
 </section>
 
 <section id="rooms" class="panel" hidden>

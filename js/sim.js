@@ -3,6 +3,7 @@ import { SPICY, TECH, MACHINES, SLOTS, STANDS } from './data.js';
 import { newQuest, questCommand, questTick, HATCH } from './quest.js';
 import { newEnd, endCommand, endTick, onShip, activeRecipe, rankMul } from './endgame.js';
 import { extraTick, trophyCount } from './extra.js';
+import { newDig, mountainOf, MOUNTAINS, depthValue, digGrab, hasRelic, rollOffers, buryAll, buryStory, exposedItem, collect, checkTraps, tool, digTick } from './dig.js';
 
 export const GRID = 56, CELL = 0.28, LAYER = 0.09, CHIPS = 3;  // CHIPS = 1段あたりの枚数
 export const PILE_X = 0, PILE_Z = -5;
@@ -40,10 +41,14 @@ export class Sim {
     this.slots = Array(SLOTS).fill(null);     // 飾り棚（部屋の全員で共有）
     this.col = {};                            // 見つけた激辛と枚数（部屋の全員で共有）
     this.stand = 'plate';
+    Object.assign(this, newDig());
     this.pileStart = 117000;
     this.checkWait = 0;
     this.nextId = 1;
-    if (data) this.load(data);
+    if (data) {
+      this.load(data);
+      if (!data.buried && this.chipsLeft()) buryAll(this);
+    }
     else {
       this.addMachine('shipper', 0, 9, 0).fixed = true;
       this.newPile();
@@ -68,11 +73,12 @@ export class Sim {
     let n = 6 + this.lv('hand') * 4 + this.lv('tongs') * 20;
     if (this.lv('scoop')) n *= 2;
     if (this.lv('vacuum')) n *= 3;
-    n *= (1 + this.lv('gloves') * 0.3) * (this.hasFx('phoenix') ? 2 : 1);
+    n *= (1 + this.lv('gloves') * 0.3) * (this.hasFx('phoenix') ? 2 : 1) * (this.hasFx('icefang') ? 1.4 : 1)
+      * digGrab(this) * (this.end.story.choice === 'seal' ? 1.5 : 1);
     return Math.round(n * (this.hasFx('habanero') ? 1.5 : 1));
   }
   grabDelay() { return Math.max(0.12, 0.55 * Math.pow(0.88, this.lv('quick'))) * (this.lv('vacuum') ? 0.6 : 1); }
-  reach() { return 2.6 + this.lv('tongs') * 0.7 + this.lv('scoop') * 0.4; }
+  reach() { return 2.6 + (hasRelic(this, 'ring') ? 0.6 : 0) + this.lv('tongs') * 0.7 + this.lv('scoop') * 0.4; }
   capacity() {
     let n = 60 + this.lv('basket') * 80;
     if (this.lv('cart')) n *= 3;
@@ -81,12 +87,13 @@ export class Sim {
   walkSpeed(fx) { return 3.4 * (1 + this.lv('walk') * 0.08) * (1 + this.lv('shoes') * 0.2) * (fx.includes('sansho') ? 1.25 : 1) * (fx.includes('thunder') ? 1.5 : 1); }
   priceMul() {
     return (1 + this.lv('price') * 0.1) * (1 + this.lv('brand') * 0.25) * (1 + this.lv('export') * 0.5)
-      * Math.pow(1.6, this.tier) * (this.hasFx('gold') ? 1.25 : 1) * rankMul(this.end.fame) * (1 + trophyCount(this) * 0.1) * (this.end.story.choice === 'share' ? 1.5 : 1);
+      * Math.pow(1.6, this.tier) * (this.hasFx('gold') ? 1.25 : 1) * rankMul(this.end.fame) * (1 + trophyCount(this) * 0.1) * (this.end.story.choice === 'share' ? 1.5 : 1)
+      * mountainOf(this).value * depthValue(this) * (this.hasFx('swamp') ? 1.2 : 1);
   }
   beltSpeed() { return (0.8 + this.lv('motor') * 0.3) * (this.lv('express') ? 1.5 : 1) * (this.hasFx('bluefire') ? 1.2 : 1); }
   armRange(type) { return (type === 'excavator' ? 4.5 : 1.9) + this.lv('armreach') * 0.6; }
   armPeriod(type) { return (type === 'excavator' ? 0.7 : 2.2) * Math.pow(0.88, this.lv('armspd')); }
-  armAmount(type) { return Math.round(((type === 'excavator' ? 60 : 12) + this.lv('armload') * (type === 'excavator' ? 15 : 5)) * (1 + this.lv('blade') * 0.25)); }
+  armAmount(type) { return Math.round(((type === 'excavator' ? 60 : 12) + this.lv('armload') * (type === 'excavator' ? 15 : 5)) * (1 + this.lv('blade') * 0.25) * (hasRelic(this, 'gear') ? 1.2 : 1) * digGrab(this)); }
 
   techCost(t) { return Math.round(t.cost * Math.pow(t.grow, this.lv(t.id))); }
   techOpen(t) { return (!t.end || this.quest.done) && t.req.every(r => this.lv(r) > 0); }
@@ -100,6 +107,9 @@ export class Sim {
     }
     this.spicy = [];
     for (let n = 0; n < SPICY_PER_PILE; n++) this.hideSpicy(this.pickType());
+    const only = mountainOf(this).only;
+    if (only) { this.spicy.pop(); this.hideSpicy(only); }
+    buryAll(this);
     this.pileStart = this.chipsLeft();
     this.pileVersion++;
   }
@@ -126,20 +136,27 @@ export class Sim {
 
   checkCleared() {
     if (this.quest.open || this.spicy.length || this.leftRate() > CLEAR_RATE) return;
+    this.buried = [];
     this.h.fill(0);
     this.pileVersion++;
     this.quest.open = true;
     this.events.push({ e: 'hatch' });
   }
 
-  floorOf(i) { const s = this.spicy.find(x => x.cell === i); return s ? s.layer + 1 : 0; }
+  floorOf(i) { return this.floors().get(i) ?? 0; }
+  // これより下は掘れない高さ（激辛と埋蔵物の上で止まる。罠は通り抜ける）
+  floors() {
+    const map = new Map(this.spicy.map(s => [s.cell, s.layer + 1]));
+    for (const b of this.buried) if (b.kind !== 'trap') map.set(b.cell, b.layer + 1);
+    return map;
+  }
   exposed(s) { return this.h[s.cell] <= s.layer + 1; }
   heightAt(x, z) { const i = cellAt(x, z); return i < 0 ? 0 : this.h[i] * LAYER; }
 
   // cell の周り radius(マス) から units 段ぶん取り出す。実際に取れた段数を返す
   take(cell, units, radius = 2) {
     const gx = cell % GRID, gz = Math.floor(cell / GRID);
-    const floors = new Map(this.spicy.map(s => [s.cell, s.layer + 1]));
+    const floors = this.floors();
     const around = [];
     for (let dz = -radius; dz <= radius; dz++) for (let dx = -radius; dx <= radius; dx++) {
       const x = gx + dx, z = gz + dz;
@@ -164,7 +181,7 @@ export class Sim {
 
   // 段差が大きい所は隣へ崩れる
   settle(cells) {
-    const floors = new Map(this.spicy.map(s => [s.cell, s.layer + 1]));
+    const floors = this.floors();
     const queue = [...cells];
     for (let n = 0; n < queue.length && n < 6000; n++) {
       const i = queue[n];
@@ -173,7 +190,7 @@ export class Sim {
         if (j < 0 || j >= this.h.length) continue;
         // 高い方から低い方へ流す（両方向を調べる）
         for (const [from, to] of [[j, i], [i, j]]) {
-          if (this.blocked[to] || this.h[from] - this.h[to] <= SLOPE || this.h[from] <= (floors.get(from) ?? 0)) continue;
+          if (this.blocked[to] || this.h[from] - this.h[to] <= (this.mountain === 'slide' ? 2 : SLOPE) || this.h[from] <= (floors.get(from) ?? 0)) continue;
           this.h[from]--;
           this.h[to]++;
           queue.push(from, to);
@@ -241,6 +258,7 @@ export class Sim {
         p.carry += got;
         p.value += got;
         this.events.push({ e: 'grab', to: pid, n: got });
+        checkTraps(this, pid, c.cell);
         break;
       }
       case 'sell': {
@@ -264,6 +282,14 @@ export class Sim {
         this.events.push({ e: 'found', type: s.type, by: pid });
         break;
       }
+      case 'dig': {
+        const b = this.buried.find(x => x.id === c.id);
+        if (b && b.kind !== 'trap' && exposedItem(this, b)) collect(this, b, pid);
+        break;
+      }
+      case 'tool':
+        tool(this, pid, c);
+        break;
       case 'buy': {
         const t = TECH.find(x => x.id === c.id);
         if (!t || this.lv(t.id) >= t.max || !this.techOpen(t) || this.money < this.techCost(t)) break;
@@ -306,13 +332,20 @@ export class Sim {
       case 'q':
         questCommand(this, pid, c);
         break;
-      case 'next':
-        if (!this.quest.done) break;
-        if (this.spicy.length) break;
+      // 次に掘る場所を選ぶ。down は今の場所の下の層、数字は運んでくる山
+      case 'next': {
+        if (!this.quest.done || this.spicy.length) break;
+        const kind = c.pick === 'down' ? this.mountain : this.offers[c.pick];
+        if (!MOUNTAINS[kind]) break;
+        this.depth = c.pick === 'down' ? this.depth + 1 : 0;
+        // 下の層は、ときどき性質が変わる
+        this.mountain = c.pick === 'down' && Math.random() < 0.5 ? rollOffers()[0] : kind;
         this.tier++;
         this.newPile();
+        this.offers = [];
         this.events.push({ e: 'next' });
         break;
+      }
     }
   }
 
@@ -339,6 +372,8 @@ export class Sim {
     questTick(this, dt);
     endTick(this, dt);
     extraTick(this, dt);
+    digTick(this, dt);
+    if (this.quest.done && !this.spicy.length && !this.offers.length) this.offers = rollOffers();
     // 直営店の売上は1秒ごとにまとめて入れる
     if (this.lv('shop') && (this.shopWait = (this.shopWait ?? 0) + dt) >= 1) {
       const money = Math.round(this.lv('shop') * 100 * this.priceMul() * this.shopWait);
@@ -376,7 +411,7 @@ export class Sim {
 
   tickArm(m, dt) {
     m.timer += dt;
-    const period = this.armPeriod(m.type) / (this.hasFx('bluefire') ? 1.2 : 1);
+    const period = this.armPeriod(m.type) / (this.hasFx('bluefire') ? 1.2 : 1) / (this.hasFx('quake') ? 1.3 : 1);
     if (m.timer < period || m.items.length) return;
     m.timer = 0;
     const x = m.x + 0.5, z = m.z + 0.5, range = this.armRange(m.type);
@@ -491,6 +526,7 @@ export class Sim {
   serialize(withPile = true) {
     return {
       money: this.money, tier: this.tier, tech: this.tech, stats: this.stats, nextId: this.nextId,
+      mountain: this.mountain, depth: this.depth, buried: this.buried, relics: this.relics, offers: this.offers,
       h: withPile ? this.h : undefined, spicy: this.spicy, mv: this.machineVersion, quest: this.quest, end: this.end, slots: this.slots, col: this.col, stand: this.stand, pileStart: this.pileStart,
       machines: [...this.machines.values()],
     };
@@ -507,6 +543,11 @@ export class Sim {
     if (d.slots) this.slots = [...d.slots];
     this.col = { ...d.col };
     this.stand = d.stand ?? 'plate';
+    this.mountain = d.mountain ?? 'plain';
+    this.depth = d.depth ?? 0;
+    this.buried = (d.buried ?? []).map(b => ({ ...b }));
+    this.relics = { ...d.relics };
+    this.offers = [...(d.offers ?? [])];
     this.pileStart = d.pileStart ?? 117000;
     this.spicy = d.spicy.map(s => ({ ...s }));
     if (d.h) { this.h = [...d.h]; this.pileVersion++; }

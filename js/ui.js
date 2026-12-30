@@ -1,4 +1,5 @@
 // 画面の文字まわり（HUD・技術ツリー・建築バー・コレクション）
+import { RELICS, mountainOf } from './dig.js';
 import { SPICY, TECH, BRANCHES, MACHINES, STANDS, byId } from './data.js';
 import { CHIPS } from './sim.js';
 
@@ -29,6 +30,7 @@ export function hud(sim, me) {
   const lines = [
     `山の残り ${sim.chipsLeft().toLocaleString()} 枚（${Math.ceil(sim.leftRate() * 100)}%）`,
     `激辛 あと ${sim.spicy.length} 枚　第${sim.tier + 1}の山`,
+    `${mountainOf(sim).name}${sim.depth ? `・地下${sim.depth}層` : ''}`,
   ];
   if (sim.lv('arm')) lines.push(`電力 ${power.demand} / ${power.supply} kW${power.eff < 1 ? ' ⚠不足' : ''}`);
   $('info').textContent = lines.join('\n');
@@ -117,6 +119,14 @@ export function collection(sim, send) {
     b.append(head, el('span', '', n ? s.fx : `${s.rare}・まだ見つけていない`));
     b.onclick = () => send({ c: 'shelf', slot: selectedSlot, id: sim.slots[selectedSlot] === s.id ? null : s.id });
     inv.append(b);
+  }
+  const box = $('relics');
+  box.textContent = '';
+  for (const r of RELICS) {
+    const n = sim.relics[r.id] || 0;
+    const d = el('div', n ? '' : 'none', n ? `💠 ${r.name} ×${n}` : '💠 ？？？');
+    d.append(el('span', '', n ? r.desc + (r.buff ? `　【効果】${r.buff}` : '') : r.depth ? `地下${r.depth}層より下にある` : '山のどこかに埋まっている'));
+    box.append(d);
   }
   const sel = $('standSel');
   if (!sel.options.length) for (const [v, name] of Object.entries(STANDS)) sel.add(new Option(name, v));

@@ -1,23 +1,9 @@
-// 物語で使う地上の小道具：レシピの切れ端、火鉢、最後の一枚の台
+// 物語で使う地上の小道具：火鉢、最後の一枚の台
 import * as THREE from 'three';
-import { PAGES, FIRES, FIRE_COLORS, FIRE_ORDER, ALTAR, storyStep } from '../story.js';
+import { FIRES, FIRE_COLORS, FIRE_ORDER, ALTAR, storyStep } from '../story.js';
 
 export function buildStory(parent) {
   const stone = new THREE.MeshStandardMaterial({ color: 0x3a3a40, roughness: 0.9 });
-
-  const pages = PAGES.map(p => {
-    const g = new THREE.Group();
-    const paper = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.65),
-      new THREE.MeshBasicMaterial({ color: 0xfff1c0, side: THREE.DoubleSide }));
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 6, 8, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xffd95a, transparent: true, opacity: 0.22, depthWrite: false }));
-    paper.position.y = 1;
-    beam.position.y = 3;
-    g.add(paper, beam);
-    g.position.set(p.x, 0, p.z);
-    parent.add(g);
-    return { g, paper };
-  });
 
   const fires = FIRES.map((p, i) => {
     const g = new THREE.Group();
@@ -51,11 +37,6 @@ export function buildStory(parent) {
     update(sim, time) {
       const st = sim.end.story, kind = sim.quest.done ? storyStep(sim)?.kind : undefined;
       const sealed = st.choice === 'seal';
-      pages.forEach(({ g, paper }, i) => {
-        g.visible = kind === 'page' && !st.pages[i];
-        paper.rotation.y = time * 1.5;
-        paper.position.y = 1 + Math.sin(time * 2 + i) * 0.08;
-      });
       // 火鉢は第6章から置いたまま。灯した分だけ燃える
       const lit = kind === 'choose' || !!st.choice ? 5 : kind === 'fire' ? st.fire : -1;
       fires.forEach(({ g, flame }, i) => {

@@ -14,6 +14,7 @@ import { TANKS, MILK_MAX } from './endgame.js';
 import { UNDER_Y, HATCH, EXIT, walkable, objective, memoText, spots, dropCore } from './quest.js';
 import { $, toast, hud, buildBar, techTree, resetTree, collection, foundCard, yen } from './ui.js';
 import { hostRoom, joinRoom, probeRooms, PUBLIC_ROOMS, MAX_PLAYERS } from './net.js';
+import { MOUNTAINS, RELICS, exposedItem, dynamiteCost } from './dig.js';
 import { buildStory } from './view/storyview.js';
 import { storySpots } from './story.js';
 import { initStory, resetStory, showStory, updateStory, showChoice } from './storyui.js';
@@ -89,12 +90,12 @@ let buildDir = 0;
 let buildList = [];
 let barKey = '';
 let ghost = null;
-let aim = { pile: null, tile: null, spicy: null, shelf: false, spot: null, story: null };
+let aim = { pile: null, tile: null, spicy: null, shelf: false, spot: null, story: null, item: null };
 let holding = false;
 let below = false;            // 地下にいるか
 let milk = 0, safe = 0;       // 持っている牛乳と、ぶつかられない時間
 let lastTile = null;
-let shake = 0, pillarTimer = 8, pillarLeft = 0, xrayLeft = 0;
+let shake = 0, pillarTimer = 8, pillarLeft = 0, xrayLeft = 0, probeLeft = 0, probeWait = 0;
 const sent = { pos: 0, state: 0, pileVersion: -1, queue: [] };
 let lastSave = 0;
 
@@ -143,7 +144,7 @@ addEventListener('pagehide', () => { saveFactory(); net?.close(); });
 document.addEventListener('visibilitychange', saveFactory);
 
 // ---- 画面 ----
-const panels = ['tech', 'shelf', 'menu', 'found', 'memo', 'ending', 'office', 'rooms', 'guide', 'story'];
+const panels = ['tech', 'shelf', 'menu', 'found', 'memo', 'ending', 'office', 'rooms', 'guide', 'story', 'mountain'];
 const panelOpen = () => panels.some(id => !$(id).hidden);
 function openPanel(id) {
   closePanels();
@@ -163,7 +164,7 @@ function closePanels() { for (const id of panels) $(id).hidden = true; }
 const buyTech = id => cmd({ c: 'buy', id });
 let shelfKey = '';
 function drawShelf() {
-  shelfKey = JSON.stringify([sim.slots, sim.col, sim.stand]);
+  shelfKey = JSON.stringify([sim.slots, sim.col, sim.stand, sim.relics]);
   collection(sim, cmd);
 }
 const drawOffice = () => office(sim, Object.keys(sim.col), c => cmd({ c: 'end', ...c }), () => {
@@ -220,6 +221,8 @@ function resetViews() {
   pileView.version = machineView.version = -1;
   pileView.last.fill(-1);
   pileView.syncSpicy({ spicy: [] }, 0, false);      // 前の工場の激辛の見た目を残さない
+  pileView.syncItems({ buried: [], relics: {} }, 0, false);
+  pileView.key = null;
   sent.pileVersion = -1;
   sent.queue = [];
 }
@@ -251,13 +254,15 @@ function onEvent(e) {
   if (e.e === 'harvest') return harvested(e);
   if (e.e === 'trophy') return trophy(e);
   const mine = e.to === undefined || e.to === myId;
+  if (e.e === 'relic' || e.e === 'chest') return digEvent(e, e.by === myId);
+  if (e.e === 'trap' || e.e === 'slide') return digEvent(e, mine);
   if (e.e === 'grab' && mine) { sfx.crunch(); hands.swing(); }
   else if (e.e === 'sell' && mine) { sfx.coin(); toast(`出荷 +${yen(e.money)}`); }
   else if (e.e === 'full' && mine) toast('もう持てない！ 出荷口へ運ぼう');
   else if (e.e === 'place' && mine) sfx.place();
   else if (e.e === 'buy') { sfx.skill(); toast(`技術解禁：${e.name}${e.level > 1 ? ` Lv${e.level}` : ''}`); }
   else if (e.e === 'boom') { sfx.boom(); shake = 0.3; }
-  else if (e.e === 'next') { toast('🚚 新しい山が搬入された！'); sfx.boom(); }
+  else if (e.e === 'next') { toast(sim.depth ? `⛏ 地下${sim.depth}層に着いた：${MOUNTAINS[sim.mountain].name}` : `🚚 ${MOUNTAINS[sim.mountain].name}が搬入された！`); sfx.boom(); }
   else if (e.e === 'lost') toast(`😱 ${byId(e.type).name}を出荷してしまった！山に戻って隠れた（スキャナーで防げる）`);
   else if (e.e === 'found') found(byId(e.type), e.by);
   else if (e.e === 'q') toast(e.text);
@@ -388,7 +393,7 @@ function updateAim() {
   const ray = raycaster.ray;
   aim.spot = null;
   if (below) {
-    aim.pile = aim.tile = aim.spicy = null;
+    aim.pile = aim.tile = aim.spicy = aim.item = aim.story = null;
     aim.shelf = false;
     let near = 0.7;
     for (const s of spots(sim.quest)) {
@@ -411,6 +416,15 @@ function updateAim() {
     if (p.distanceTo(camera.position) > sim.reach() + 0.8) continue;
     const d = ray.distanceToPoint(p);
     if (d < best) { best = d; aim.spicy = s; }
+  }
+  aim.item = null;
+  let nearest = 0.35;
+  for (const b of sim.buried) {
+    if (b.kind === 'trap' || !exposedItem(sim, b)) continue;
+    const p = new THREE.Vector3(cellX(b.cell), b.layer * LAYER + 0.3, cellZ(b.cell));
+    if (p.distanceTo(camera.position) > sim.reach() + 0.8) continue;
+    const d = ray.distanceToPoint(p);
+    if (d < nearest) { nearest = d; aim.item = b; }
   }
   const toShelf = SHELF_POS.clone().sub(camera.position);
   aim.shelf = toShelf.length() < 3.2 && toShelf.normalize().dot(ray.direction) > 0.7;
@@ -443,6 +457,7 @@ function act(first) {
   }
   if (build) return placeAim(first);
   if (aim.spicy) { if (first) cmd({ c: 'pick', id: aim.spicy.id }); return; }
+  if (aim.item) { if (first) cmd({ c: 'dig', id: aim.item.id }); return; }
   if (aim.shelf) { if (first) openPanel('shelf'); return; }
   if (aim.pile && me().wait <= 0) {
     cmd({ c: 'grab', cell: aim.pile.cell });
@@ -490,6 +505,55 @@ function use() {
   else if (aim.shelf) openPanel('shelf');
   else if (nearShipper()) cmd({ c: 'sell' });
   else if (aim.spicy) cmd({ c: 'pick', id: aim.spicy.id });
+  else if (aim.item) cmd({ c: 'dig', id: aim.item.id });
+}
+function dynamite() {
+  if (!below && sim.lv('dynamite') && aim.pile) {
+    if (sim.money < dynamiteCost(sim)) return toast('お金が足りない');
+    cmd({ c: 'tool', kind: 'dynamite', cell: aim.pile.cell });
+  }
+}
+function probe() {
+  if (!sim.lv('probe') || probeWait > 0) return;
+  probeLeft = 6;
+  probeWait = 25;
+  sfx.skill();
+}
+// 次に掘る場所を選ぶ
+function showMountains() {
+  openPanel('mountain');
+  const box = $('mountainList');
+  box.textContent = '';
+  const add = (pick, title, desc) => {
+    const b = document.createElement('button');
+    b.className = pick === 'down' ? 'primary' : '';
+    b.textContent = title;
+    const s = document.createElement('span');
+    s.textContent = desc;
+    b.append(s);
+    b.onclick = () => { cmd({ c: 'next', pick }); closePanels(); if (!touch && playing) lock(); };
+    box.append(b);
+  };
+  add('down', `⬇ この下の層を掘る（地下${sim.depth + 1}層）`, '深いほど固いが高く売れて、珍しい物が出る。罠も増える。');
+  sim.offers.forEach((k, i) => add(i, `🚚 ${MOUNTAINS[k].name}を運んでくる`, MOUNTAINS[k].desc));
+}
+// 掘り出し物と罠の知らせ
+function digEvent(e, mine) {
+  const who = mine ? '' : `${roster.find(p => p.id === e.by)?.name ?? 'だれか'}が`;
+  if (e.e === 'relic') {
+    sfx.found();
+    const r = RELICS.find(x => x.id === e.ref);
+    toast(e.first ? `💠 ${who}「${r.name}」を掘り出した！${r.buff ? `（${r.buff}）` : ''}` : `💠 ${who}${r.name}（持っているので換金 +${yen(e.money)}）`);
+  } else if (e.e === 'chest') {
+    sfx.coin();
+    toast(`📦 ${who}宝箱を開けた！ +${yen(e.money)}`);
+  } else if (e.e === 'slide') {
+    sfx.boom(); shake = 0.4; toast('⚠ 山が崩れた！');
+  } else if (mine) {
+    sfx.boom(); shake = 0.45;
+    if (!e.safe) { $('burn').classList.remove('on'); void $('burn').offsetWidth; $('burn').classList.add('on'); }
+    toast(e.safe ? '💥 激辛の罠！ でも平気だった' : `💥 激辛の罠！${e.lost ? ` ${e.lost}枚こぼした` : ' 目がしみる…'}`);
+  }
 }
 
 function boom() {
@@ -510,7 +574,7 @@ addEventListener('keydown', e => {
   const k = e.code;
   if (k === 'Escape') { if (panelOpen()) closePanels(); else if (build) setBuild(null); else openPanel('menu'); return; }
   if (k === 'KeyT') { if ($('tech').hidden) openPanel('tech'); else closePanels(); return; }
-  if (k === 'KeyO' && sim.quest.done) { if ($('office').hidden) openPanel('office'); else closePanels(); return; }
+  if (k === 'KeyO' && sim.quest.done) { if ($('office').hidden) $('officeBtn').onclick(); else closePanels(); return; }
   if (panelOpen()) return;
   keys.add(k);
   if (k === 'KeyB') toggleBuild();
@@ -519,6 +583,8 @@ addEventListener('keydown', e => {
   else if (k === 'KeyE') use();
   else if (k === 'KeyQ') xray();
   else if (k === 'KeyF') boom();
+  else if (k === 'KeyG') dynamite();
+  else if (k === 'KeyV') probe();
   else if (build && k.startsWith('Digit')) { const t = buildList[+k.slice(5) - 1]; if (t) setBuild(t); }
 });
 addEventListener('keyup', e => keys.delete(e.code));
@@ -594,7 +660,7 @@ holdButton.addEventListener('pointercancel', () => { holding = false; });
 $('useBtn').onclick = use;
 $('buildBtn').onclick = toggleBuild;
 $('techBtn').onclick = () => openPanel('tech');
-$('officeBtn').onclick = () => openPanel('office');
+$('officeBtn').onclick = () => { cmd({ c: 'end', a: 'open' }); openPanel('office'); };
 $('menuBtn').onclick = () => openPanel('menu');
 initGuide(touch);
 initStory(() => { closePanels(); if (!touch && playing) lock(); });
@@ -606,7 +672,9 @@ $('rotBtn').onclick = () => { buildDir = (buildDir + 1) % 4; };
 $('delBtn').onclick = removeAim;
 $('xrayBtn').onclick = xray;
 $('boomBtn').onclick = boom;
-$('next').onclick = () => cmd({ c: 'next' });
+$('next').onclick = showMountains;
+$('dynBtn').onclick = dynamite;
+$('probeBtn').onclick = probe;
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => { closePanels(); if (!touch && playing) lock(); };
 $('quit').onclick = () => leave();
 const muteLabel = () => { $('mute').textContent = save.mute ? '🔇 音を出す' : '🔊 音を消す'; };
@@ -1025,6 +1093,7 @@ function prompt() {
   else if (nearHatch()) text = `${touch ? '使う' : 'E'}：地下へ降りる`;
   else if (build) text = `${MACHINES[build].name} ${yen(MACHINES[build].cost)}${touch ? '' : '　クリック：建てる　R：回転　X：撤去　B：やめる'}`;
   else if (aim.spicy) text = `${touch ? '掴む' : 'クリック'}：${byId(aim.spicy.type).name}を拾う！`;
+  else if (aim.item) text = `${touch ? '掴む' : 'クリック'}：掘り出し物を拾う`;
   else if (aim.shelf) text = `${touch ? '使う' : 'E'}：コレクションを飾る`;
   else if (armTrouble()) text = armTrouble();
   else if (aim.pile) text = me().carry >= sim.capacity() - 2 ? 'もう持てない。出荷口へ！' : `${touch ? '掴む' : '長押し'}：つかむ`;
@@ -1078,6 +1147,9 @@ renderer.setAnimationLoop(() => {
   pileView.sync(sim);
   pileView.update(dt);
   xrayLeft -= dt;
+  probeLeft -= dt;
+  probeWait -= dt;
+  pileView.syncItems(sim, time, probeLeft > 0);
   pileView.syncSpicy(sim, time, xrayLeft > 0);
   machineView.update(sim, time, dt);
   world.updateShelf(playing ? sim.slots : save.slots, playing ? sim.stand : save.stand, time);
@@ -1116,6 +1188,10 @@ renderer.setAnimationLoop(() => {
       hud(sim, me());
       $('xrayBtn').hidden = !fxOn('wasabi');
       $('boomBtn').hidden = !fxOn('jolokia');
+      $('dynBtn').hidden = !sim.lv('dynamite') || below;
+      $('dynBtn').disabled = sim.money < dynamiteCost(sim) || sim.player(myId).fuse > 0;
+      $('probeBtn').hidden = !sim.lv('probe') || below;
+      $('probeBtn').disabled = probeWait > 0;
       const boss = sim.end.boss;
       $('quest').hidden = !sim.quest.open || (sim.quest.done && !boss.active);
       $('quest').textContent = boss.active
@@ -1129,7 +1205,7 @@ renderer.setAnimationLoop(() => {
       if (below) { $('sensor').hidden = $('buildBtn').hidden = $('next').hidden = true; }
       if (!$('tech').hidden) techTree(sim, buyTech);
       // ほかの人が棚を変えたら、開いている画面も直す
-      if (!$('shelf').hidden && shelfKey !== JSON.stringify([sim.slots, sim.col, sim.stand])) drawShelf();
+      if (!$('shelf').hidden && shelfKey !== JSON.stringify([sim.slots, sim.col, sim.stand, sim.relics])) drawShelf();
       if (build) refreshBar();
     }
   }

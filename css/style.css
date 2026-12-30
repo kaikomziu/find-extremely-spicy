@@ -193,3 +193,10 @@ input:not([type=checkbox]){font:inherit;font-size:16px;padding:8px 12px;border-r
 #storyChoices{display:flex;flex-direction:column;gap:8px}
 #storyChoices span{display:block;font-size:11px;font-weight:normal;opacity:.85}
 @media (max-height:500px){#storyText{font-size:13px;line-height:1.6;min-height:0}#storyBox{padding:10px 14px}}
+/* 掘り出した物と、次の山選び */
+#relics,#mountainList{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+#relics div{padding:8px 10px;border:1px solid rgba(255,255,255,.15);border-radius:10px;font-size:13px}
+#relics div.none{opacity:.45}
+#relics span,#mountainList span{display:block;font-size:12px;font-weight:normal;opacity:.85;white-space:normal}
+#mountainList button{text-align:left;padding:12px 14px}
+#dynBtn:disabled,#probeBtn:disabled{opacity:.4}

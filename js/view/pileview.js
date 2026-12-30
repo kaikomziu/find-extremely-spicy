@@ -2,6 +2,8 @@
 import * as THREE from 'three';
 import { chipGeometry, spicyChip } from '../chips.js';
 import { byId } from '../data.js';
+import { mountainOf, exposedItem, hasRelic } from '../dig.js';
+import { itemMesh } from './items.js';
 import { GRID, LAYER, cellX, cellZ, cellAt } from '../sim.js';
 import { canvasTex } from './world.js';
 
@@ -65,6 +67,8 @@ export class PileView {
     this.last = new Array(GRID * GRID).fill(-1);
     this.version = -1;
     this.spicyMeshes = new Map();
+    this.itemMeshes = new Map();
+    this.tint = [0, 0, 0];
   }
 
   burst(x, y, z, n, power = 1) {
@@ -95,7 +99,9 @@ export class PileView {
         dummy.scale.setScalar(0.85 + hash(i, layer, 6) * 0.35);
         dummy.updateMatrix();
         mesh.setMatrixAt(count, dummy.matrix);
-        color.setHSL(0.09 + hash(i, layer, 7) * 0.035, 0.8 + hash(i, layer, 8) * 0.2, 0.4 + hash(i, layer, 9) * 0.17);
+        const [th, ts, tl] = this.tint;
+        color.setHSL((0.09 + hash(i, layer, 7) * 0.035 + th + 1) % 1,
+          Math.max(0, Math.min(1, 0.8 + hash(i, layer, 8) * 0.2 + ts)), Math.max(0.08, Math.min(0.9, 0.4 + hash(i, layer, 9) * 0.17 + tl)));
         mesh.setColorAt(count++, color);
       });
       upto[k] = count;
@@ -116,6 +122,16 @@ export class PileView {
   }
 
   sync(sim) {
+    // 山の種類や深さが変わったら、色を付け直す
+    const key = `${sim.mountain}:${sim.depth}`;
+    if (key !== this.key) {
+      this.key = key;
+      const [h, s, l] = mountainOf(sim).hsl;
+      this.tint = [h, s, l - Math.min(0.2, sim.depth * 0.025)];
+      this.core.material.color.setHSL((0.1 + h + 1) % 1, Math.max(0, 0.6 + s), Math.max(0.2, 0.75 + l - sim.depth * 0.04));
+      this.last.fill(-1);
+      this.version = -1;
+    }
     if (sim.pileVersion === this.version) return;
     this.version = sim.pileVersion;
     this.h = sim.h;
@@ -160,6 +176,35 @@ export class PileView {
       this.scene.remove(m);
       m.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
       this.spicyMeshes.delete(id);
+    }
+  }
+
+  // 埋蔵物。顔を出すと浮き、透視中（probe）は山ごしに見える
+  syncItems(sim, time, probe) {
+    const alive = new Set();
+    const compass = hasRelic(sim, 'compass');
+    for (const b of sim.buried ?? []) {
+      alive.add(b.id);
+      let m = this.itemMeshes.get(b.id);
+      if (!m) {
+        m = itemMesh(b.kind);
+        this.scene.add(m);
+        this.itemMeshes.set(b.id, m);
+      }
+      const up = exposedItem(sim, b);
+      const through = !up && (probe || (compass && b.kind === 'relic'));
+      m.visible = up || through;
+      if (!m.visible) continue;
+      const trap = b.kind === 'trap';
+      m.position.set(cellX(b.cell), b.layer * LAYER + (up && !trap ? 0.3 + Math.sin(time * 3 + b.id) * 0.05 : 0.08), cellZ(b.cell));
+      m.rotation.y = trap ? b.id : time * 1.2 + b.id;
+      m.traverse(o => { if (o.material) { o.material.depthTest = !through; o.renderOrder = through ? 20 : 0; } });
+    }
+    for (const [id, m] of this.itemMeshes) {
+      if (alive.has(id)) continue;
+      this.scene.remove(m);
+      m.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
+      this.itemMeshes.delete(id);
     }
   }
 
