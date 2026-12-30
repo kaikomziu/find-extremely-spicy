@@ -1,0 +1,63 @@
+// PeerJS での部屋づくり。ホストが中心になり、全員の操作をホストの順番で配る
+const PREFIX = 'find-spicy-v1-';
+const CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const MAX_PLAYERS = 6;
+
+const newCode = () => Array.from({ length: 5 }, () => CHARS[Math.floor(Math.random() * CHARS.length)]).join('');
+
+function openPeer(id) {
+  return new Promise((ok, ng) => {
+    if (!window.Peer) return ng(new Error('通信ライブラリを読み込めませんでした'));
+    const peer = id ? new window.Peer(id) : new window.Peer();
+    const timer = setTimeout(() => { peer.destroy(); ng(new Error('接続がタイムアウトしました')); }, 12000);
+    peer.on('open', () => { clearTimeout(timer); ok(peer); });
+    peer.on('error', e => { clearTimeout(timer); peer.destroy(); ng(e); });
+  });
+}
+
+// 部屋を作る。onJoin / onData / onLeave はあとから差し込む
+export async function hostRoom(handlers) {
+  const code = newCode();
+  const peer = await openPeer(PREFIX + code);
+  const conns = new Map();
+  peer.on('connection', conn => {
+    conn.on('open', () => {
+      if (conns.size >= MAX_PLAYERS - 1) { conn.send({ t: 'full' }); setTimeout(() => conn.close(), 500); return; }
+      conns.set(conn.peer, conn);
+      conn.on('data', msg => handlers.onData(conn.peer, msg));
+    });
+    const leave = () => { if (conns.delete(conn.peer)) handlers.onLeave(conn.peer); };
+    conn.on('close', leave);
+    conn.on('error', leave);
+  });
+  // 仲介サーバーから切れても、つなぎ直せば新しい人が入れる
+  peer.on('disconnected', () => { if (!peer.destroyed) peer.reconnect(); });
+  return {
+    host: true, code,
+    send: (id, msg) => conns.get(id)?.send(msg),
+    broadcast: (msg, except) => { for (const [id, c] of conns) if (id !== except) c.send(msg); },
+    close: () => peer.destroy(),
+  };
+}
+
+export async function joinRoom(code, handlers) {
+  const peer = await openPeer();
+  return new Promise((ok, ng) => {
+    const conn = peer.connect(PREFIX + code, { reliable: true });
+    let opened = false, closed = false;
+    const fail = e => { peer.destroy(); ng(e); };
+    const timer = setTimeout(() => fail(new Error('部屋に接続できませんでした')), 15000);
+    peer.on('error', e => { clearTimeout(timer); if (!opened) fail(e); });
+    conn.on('open', () => {
+      opened = true;
+      clearTimeout(timer);
+      ok({
+        host: false, code,
+        send: msg => conn.send(msg),
+        close: () => { closed = true; peer.destroy(); },
+      });
+    });
+    conn.on('data', msg => handlers.onData(msg));
+    conn.on('close', () => { if (!closed) handlers.onClose(); });
+  });
+}

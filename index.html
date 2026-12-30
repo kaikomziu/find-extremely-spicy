@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Find the Extremely spicy🔥</title>
+<link rel="stylesheet" href="css/style.css">
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"}}</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="burn"></div>
+
+<!-- タイトル -->
+<section id="title" class="screen">
+  <h1>Find the<br><span>Extremely spicy</span>🔥</h1>
+  <p>ポテチの山の中にかくれた激辛ポテチを探し出せ！</p>
+  <label class="check"><input type="checkbox" id="multi"> 👥 みんなで遊ぶ（早い者勝ち・6人まで）</label>
+  <div id="multiBox" hidden>
+    <input id="name" maxlength="10" placeholder="なまえ" autocomplete="off">
+    <div class="row">
+      <input id="code" maxlength="5" placeholder="部屋コード" autocomplete="off" autocapitalize="characters">
+      <button id="join">参加する</button>
+    </div>
+    <small>部屋を作るときは、下の山の大きさを選んでね</small>
+    <small id="netMsg"></small>
+  </div>
+  <div class="sizes">
+    <button data-size="s"><b>小盛り</b><small>激辛 1枚</small></button>
+    <button data-size="m"><b>大盛り</b><small>激辛 2枚・レア率↑</small></button>
+    <button data-size="l"><b>鬼盛り</b><small>激辛 3枚・レア率↑↑</small></button>
+  </div>
+  <button id="toShelf" class="sub">🏆 飾り棚・図鑑</button>
+  <p class="how">ポテチの上をタップ／なぞる：かき分ける<br>何もない所をドラッグ・右ドラッグ・2本指：回転　ホイール・ピンチ：拡大</p>
+  <p class="credit">制作：かるわか ／ AI（Claude Code）で作成 ／ <span id="ver"></span></p>
+</section>
+
+<!-- プレイ中の表示 -->
+<section id="hud" hidden>
+  <div id="top">
+    <button id="back">← もどる</button>
+    <div id="status"></div>
+    <div class="row"><button id="hudShelf">🏆</button><button id="mute">🔊</button></div>
+  </div>
+  <div id="sensor">
+    <div id="sensorText">ポテチに指を当てて辛さを探ろう</div>
+    <div class="bar"><i id="sensorBar"></i></div>
+  </div>
+  <div id="effects"></div>
+  <div id="players" hidden></div>
+  <div id="center"><button id="next" hidden>🌋 次の山へ</button><span id="waitHost" hidden>ホストが次の山を作るのを待っています</span></div>
+  <div id="bottom">
+    <button class="rot" id="rotL">⟲</button>
+    <button class="skill" id="skillBoom" hidden>🌋 大噴火<i></i></button>
+    <button class="skill" id="skillXray" hidden>👀 透視<i></i></button>
+    <button class="rot" id="rotR">⟳</button>
+  </div>
+</section>
+
+<div id="toast" hidden></div>
+
+<!-- 発見 -->
+<section id="found" class="screen" hidden>
+  <div class="card">
+    <p class="rare" id="foundRare"></p>
+    <h2 id="foundName"></h2>
+    <p id="foundHeat"></p>
+    <p id="foundDesc"></p>
+    <p class="fx" id="foundFx"></p>
+    <div class="row">
+      <button id="foundNext">つづける</button>
+      <button id="foundShelf" class="sub">飾りに行く</button>
+    </div>
+  </div>
+</section>
+
+<!-- 飾り棚 -->
+<section id="shelf" hidden>
+  <div id="shelfTop">
+    <button id="shelfBack">← もどる</button>
+    <label>台 <select id="standSel"></select></label>
+    <label>壁 <select id="wallSel"></select></label>
+  </div>
+  <div id="shelfPanel">
+    <p id="shelfHint"></p>
+    <div id="inventory"></div>
+  </div>
+</section>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
