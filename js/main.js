@@ -13,7 +13,7 @@ import { office, resetOffice } from './endui.js';
 import { TANKS, MILK_MAX } from './endgame.js';
 import { UNDER_Y, HATCH, EXIT, walkable, objective, memoText, spots, dropCore } from './quest.js';
 import { $, toast, hud, buildBar, techTree, resetTree, collection, foundCard, yen } from './ui.js';
-import { hostRoom, joinRoom, PUBLIC_ROOMS } from './net.js';
+import { hostRoom, joinRoom, probeRooms, PUBLIC_ROOMS, MAX_PLAYERS } from './net.js';
 
 const SAVE_KEY = 'find-spicy-factory';
 const PUBLIC_KEY = 'find-spicy-public';       // おまかせ部屋の工場は、自分の工場とは別に保存する
@@ -137,7 +137,7 @@ addEventListener('pagehide', () => { saveFactory(); net?.close(); });
 document.addEventListener('visibilitychange', saveFactory);
 
 // ---- 画面 ----
-const panels = ['tech', 'shelf', 'menu', 'found', 'memo', 'ending', 'office'];
+const panels = ['tech', 'shelf', 'menu', 'found', 'memo', 'ending', 'office', 'rooms'];
 const panelOpen = () => panels.some(id => !$(id).hidden);
 function openPanel(id) {
   closePanels();
@@ -560,7 +560,7 @@ $('delBtn').onclick = removeAim;
 $('xrayBtn').onclick = xray;
 $('boomBtn').onclick = boom;
 $('next').onclick = () => cmd({ c: 'next' });
-for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => { closePanels(); if (!touch) lock(); };
+for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => { closePanels(); if (!touch && playing) lock(); };
 $('quit').onclick = () => leave();
 const muteLabel = () => { $('mute').textContent = save.mute ? '🔇 音を出す' : '🔊 音を消す'; };
 $('mute').onclick = () => { save.mute = !save.mute; store(); muteLabel(); };
@@ -588,6 +588,11 @@ function checkSilence(now) {
 }
 const hostHandlers = {
   onData(id, msg) {
+    // 部屋の一覧を見ている人には、様子だけ返す
+    if (msg?.t === 'info') {
+      net.send(id, { t: 'info', name: roster[0]?.name, players: roster.length, tier: sim.tier + 1, left: Math.ceil(sim.leftRate() * 100), done: sim.quest.done });
+      return;
+    }
     heard.set(id, performance.now());
     if (msg?.t === 'hello' && !roster.some(p => p.id === id)) {
       const color = PLAYER_COLORS.find(c => !roster.some(p => p.color === c)) ?? '#fff';
@@ -666,6 +671,89 @@ async function tryJoin(code) {
   return result;
 }
 
+// 公開の部屋を開く。番号が使われていたら unavailable-id で失敗する
+async function openPublicRoom(code) {
+  net = await hostRoom(hostHandlers, code);
+  publicRoom = true;
+  roster = [{ id: myId, name: save.name, color: PLAYER_COLORS[0], x: 0, y: 0, z: 7, yaw: 0 }];
+  start(false);
+  toast('公開の部屋を開きました。だれかが来るのを待ちながら遊べます');
+}
+
+// ---- 部屋の一覧 ----
+let probing = false;
+async function showRooms() {
+  openPanel('rooms');
+  if (probing || connecting) return;
+  probing = true;
+  $('roomsReload').disabled = true;
+  $('roomList').textContent = '';
+  $('roomsMsg').textContent = '部屋を調べています…';
+  try {
+    const rooms = await probeRooms(PUBLIC_ROOMS);
+    $('roomsMsg').textContent = rooms.length ? `${rooms.length} 部屋が開いています` : '開いている部屋はありません。最初の部屋を作ってみよう';
+    for (const r of rooms) $('roomList').append(roomRow(r));
+  } catch (e) {
+    console.warn(e);
+    $('roomsMsg').textContent = e.message || '調べられませんでした';
+  }
+  probing = false;
+  $('roomsReload').disabled = false;
+}
+function roomRow({ code, info, full }) {
+  const row = document.createElement('div');
+  row.className = 'room';
+  const text = document.createElement('div');
+  const title = document.createElement('b');
+  const sub = document.createElement('small');
+  const players = Math.floor(Number(info?.players)) || 0;
+  const isFull = full || players >= MAX_PLAYERS;
+  // 相手から届いた文字なので、textContent で出す
+  title.textContent = `部屋${code.slice(3)}　${info ? `${cleanName(info.name)}の工場` : ''}`;
+  sub.textContent = isFull ? '満員' : !info ? '様子はわかりません（参加はできます）'
+    : `👥 ${players}/${MAX_PLAYERS}　第${Math.floor(Number(info.tier)) || 1}の山　残り${Math.floor(Number(info.left)) || 0}%${info.done ? '　🏆クリア済み' : ''}`;
+  text.append(title, sub);
+  const join = document.createElement('button');
+  join.textContent = '参加';
+  join.disabled = isFull;
+  join.onclick = () => joinPublic(code);
+  row.append(text, join);
+  return row;
+}
+async function joinPublic(code) {
+  if (connecting || playing) return;
+  if (isPhone) goFullscreen();
+  connecting = true;
+  save.name = myName();
+  store();
+  $('roomsMsg').textContent = '接続中…';
+  let result = 'error';
+  try { result = await tryJoin(code); }
+  catch (e) { console.warn(e); }
+  connecting = false;
+  if (result !== 'ok') $('roomsMsg').textContent = result === 'full' ? 'その部屋は満員でした。「更新」してください' : '入れませんでした。「更新」してください';
+}
+async function createPublic() {
+  if (connecting || playing) return;
+  if (isPhone) goFullscreen();
+  connecting = true;
+  save.name = myName();
+  store();
+  $('roomsMsg').textContent = '部屋を作っています…';
+  let message = 'どの番号も使われています。少し待ってください';
+  for (const code of PUBLIC_ROOMS) {
+    try { await openPublicRoom(code); message = ''; break; }
+    catch (e) {
+      if (e.type !== 'unavailable-id') { console.warn(e); message = e.message || '作れませんでした'; break; }
+    }
+  }
+  connecting = false;
+  $('roomsMsg').textContent = message;
+}
+$('browse').onclick = showRooms;
+$('roomsReload').onclick = showRooms;
+$('roomsCreate').onclick = createPublic;
+
 // おまかせマルチ：空いている公開の部屋に入る。なければ自分が部屋を開く
 async function quickMatch() {
   if (connecting || playing) return;
@@ -678,11 +766,7 @@ async function quickMatch() {
       let result = await tryJoin(code);
       if (result === 'none') {
         try {
-          net = await hostRoom(hostHandlers, code);
-          publicRoom = true;
-          roster = [{ id: myId, name: save.name, color: PLAYER_COLORS[0], x: 0, y: 0, z: 7, yaw: 0 }];
-          start(false);
-          toast('公開の部屋を開きました。だれかが来るのを待ちながら遊べます');
+          await openPublicRoom(code);
           result = 'ok';
         } catch (e) {
           if (e.type !== 'unavailable-id') throw e;

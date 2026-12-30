@@ -71,3 +71,34 @@ export async function joinRoom(code, handlers) {
     conn.on('close', () => { if (!closed) handlers.onClose(); });
   });
 }
+
+// 公開の部屋をまとめて調べる。部屋がある番号だけを返す（info は返事がなければ null）
+export async function probeRooms(codes, wait = 6000) {
+  const peer = await openPeer();
+  return new Promise(ok => {
+    const found = new Map();
+    const pending = new Set(codes);
+    let timer = null;
+    const finish = () => {
+      clearTimeout(timer);
+      peer.destroy();
+      ok(codes.filter(c => found.has(c)).map(code => ({ code, ...found.get(code) })));
+    };
+    const done = code => { if (pending.delete(code) && !pending.size) finish(); };
+    peer.on('error', e => {
+      const code = codes.find(c => e.message?.endsWith(PREFIX + c));
+      if (e.type === 'peer-unavailable' && code) done(code);
+    });
+    for (const code of codes) {
+      const conn = peer.connect(PREFIX + code, { reliable: true });
+      conn.on('open', () => { found.set(code, { info: null, full: false }); conn.send({ t: 'info' }); });
+      conn.on('data', msg => {
+        if (msg?.t === 'info') found.set(code, { info: msg, full: false });
+        else if (msg?.t === 'full') found.set(code, { info: null, full: true });
+        else return;
+        done(code);
+      });
+    }
+    timer = setTimeout(finish, wait);
+  });
+}

@@ -28,7 +28,10 @@
     <button id="cont" class="big" hidden>▶ つづきから</button>
     <button id="new" class="big">🏭 はじめから</button>
   </div>
-  <button id="quick" class="big">⚡ おまかせマルチ</button>
+  <div class="row">
+    <button id="quick" class="big">⚡ おまかせマルチ</button>
+    <button id="browse" class="big">🔍 部屋を探す</button>
+  </div>
   <small>だれでも入れる部屋に参加（名前はほかの人に見えます）</small>
   <input id="name" maxlength="10" placeholder="なまえ（なくてもOK）" autocomplete="off">
   <label class="check"><input type="checkbox" id="multi"> 👥 友だちと遊ぶ（6人まで）</label>
@@ -113,6 +116,15 @@
   <header><h2>🏢 事務所</h2><button data-close>✕ 閉じる</button></header>
   <div id="officeTabs" class="tabs"></div>
   <div id="officeBody" class="scroll"></div>
+</section>
+
+<section id="rooms" class="panel" hidden>
+  <header><h2>🔍 公開の部屋</h2><button data-close>✕ 閉じる</button></header>
+  <div class="scroll">
+    <p id="roomsMsg"></p>
+    <div id="roomList"></div>
+    <div class="row"><button id="roomsReload">🔄 更新</button><button id="roomsCreate">＋ 公開の部屋を作る</button></div>
+  </div>
 </section>
 
 <section id="memo" class="screen card-panel" hidden>
