@@ -1,6 +1,6 @@
 # Find the Extremely spicy🔥
 
-ポテチの山から激辛ポテチを探しながら、工場を育てる一人称の Web ゲーム（Three.js）。現在 **v0.6.0**
+ポテチの山から激辛ポテチを探しながら、工場を育てる一人称の Web ゲーム（Three.js）。現在 **v0.7.0**
 
 ▶ **遊ぶ：https://kaikomziu.github.io/find-extremely-spicy/**
 
@@ -43,6 +43,7 @@ python -m http.server 8793
 |---|---|
 | `js/sim.js` | ゲームの中身（山・機械・お金）。描画に依存しない |
 | `js/quest.js` | 第2章の仕掛けと進行 |
+| `js/guide.js` | 遊び方の案内と、解放されたときの説明 |
 | `js/endgame.js` `js/endui.js` | 結末のあとの遊びと、事務所の画面 |
 | `js/view/` | 倉庫・山・機械・手と作業員の3D |
 | `js/main.js` | 操作、画面の切り替え、マルチの進行 |

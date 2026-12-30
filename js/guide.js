@@ -1,0 +1,113 @@
+// 遊び方の案内。左上の「次にやること」と、新しい物が解放されたときの説明
+import { TECH } from './data.js';
+import { save, store } from './save.js';
+import { $ } from './ui.js';
+
+// 最初の手順。上から順に、まだ終わっていない1つを出す
+const steps = touch => [
+  { done: (sim, p) => p.carry > 0 || sim.stats.sold > 0, text: `ポテチの山に近づいて、${touch ? '「掴む」を長押し' : '左クリックを長押し'}` },
+  { done: sim => sim.stats.sold > 0, text: '持ったまま、床の「出荷口」に近づくと売れてお金になる' },
+  { done: sim => TECH.some(t => sim.lv(t.id)), text: `お金がたまったら「🌳技術」${touch ? '' : '（T）'}で「大きな手」を解放` },
+  { done: sim => sim.lv('sensor'), text: '技術の「辛さセンサー」を解放して、激辛を探せるようにする' },
+  { done: sim => Object.keys(sim.col).length, text: '上のセンサーが強く反応する所を掘って、激辛を見つける' },
+  { done: sim => sim.lv('arm'), text: '技術の「コンベア図面」→「掘削アーム」を解放して、自動化する' },
+  { done: sim => [...sim.machines.values()].some(m => m.type === 'arm' || m.type === 'excavator'), text: '「🔧建築」で、山のすぐそばに掘削アームを置く' },
+  { done: sim => sim.quest.open, text: '山を削り切り、激辛を全部回収すると…？' },
+];
+
+// 解放されたときの説明。quiet は、前から解放済みの人には自動で出さないもの
+const GUIDES = [
+  { id: 'shelf', quiet: true, when: sim => Object.keys(sim.col).length, title: '🏆 激辛は飾ると効果が出る', pages: [
+    '見つけた激辛は、倉庫の飾り棚に自動で飾られます（6枠）。\n\n飾っている間だけ効果が出ます。\n棚に近づいて「使う」を押すと、入れ替えられます。',
+  ] },
+  { id: 'sensor', quiet: true, when: sim => sim.lv('sensor'), title: '📡 辛さセンサー', pages: [
+    '画面の上にゲージが出ます。\n\n山の上で狙いを動かして、ゲージが高くなる所を掘ると、激辛が埋まっています。',
+  ] },
+  { id: 'belt', quiet: true, when: sim => sim.lv('belt'), title: '🔧 コンベアの使い方', pages: [
+    '「建築」を開いて、コンベアを選びます。\n\n矢印の向きに品物が流れます（「回転」で向きを変える）。\n出荷口までつなぐと、流れた物が売れます。',
+  ] },
+  { id: 'arm', quiet: true, when: sim => sim.lv('arm'), title: '🦾 掘削アーム', pages: [
+    '① 山のすぐそばにアームを置きます（自動で山の方を向きます）\n② アームのとなりにコンベアを置きます\n③ コンベアを出荷口までつなげます\n\nこれで、何もしなくてもお金が入ります。',
+    '機械は電気を使います。\n足りなくなると全部の動きが遅くなるので、技術の「廃チップ発電機」で増やします。\n\n止まっている機械は、狙うと理由が出ます。',
+  ] },
+  { id: 'bagger', quiet: true, when: sim => sim.lv('bagger'), title: '🛍 袋詰め・味付け・箱詰め', pages: [
+    'コンベアの流れの途中に置くと、品物の値段が上がります。\n\n順番は　味付け → 袋詰め → 箱詰め　です。',
+  ] },
+  { id: 'scanner', quiet: true, when: sim => sim.lv('scanner'), title: '📡 ベルトスキャナー', pages: [
+    'コンベアの途中に置くと、流れてきた激辛を自動で回収します。\n出荷口の手前に置くと、うっかり売らずにすみます。',
+  ] },
+  { id: 'quest', when: sim => sim.quest.open && !sim.quest.done, title: '🚪 地下への扉が現れた', pages: [
+    '山があった場所の床に扉があります。\n扉を狙って「使う」で、地下へ降りられます。\n\n地下では、画面の上に「次にやること」が出ます。紙を見つけたら読んでください。ヒントが書いてあります。',
+  ] },
+  { id: 'office', when: sim => sim.quest.done, title: '🏢 事務所が解放された', pages: [
+    '地下の結末を見た工場には、事務所ができます。\n右上の「🏢事務所」で開きます（PC は O キー）。\n\nできることは3つ。\n📦 注文　🧪 研究所　👹 対決\n\nやらなくても大丈夫。好きなものから遊べます。',
+    '📦 注文（いちばん簡単）\n\n① お客さんの注文が3つ出ています\n② いつも通り出荷するだけで、条件の合う注文に数えられます\n③ 数がそろうと、報酬と「評判」がもらえます\n\n評判が上がると、全部の売値が上がります。\n無理な注文は「断る」と別の注文になります。\n山が無い時は「次の山を搬入」してください。',
+    '🧪 研究所（自分の味を作る）\n\n① 持っている激辛を2つ選びます\n② 名前をつけて「開発する」（お金がかかります）\n\n作った味は、2つの激辛の効果が飾らなくても全員に出ます。\n味付け機を通すと、売値も上がります。',
+    '👹 対決（ボス戦）\n\n① 「始祖を起こす」を押す\n② 左右の手前にある牛乳タンクで「使う」→ 牛乳を持つ\n③ 暴れるポテチを狙って「掴む」で投げる\n\n制限時間は3分。掘削アームの近くに来ると機械も殴ります。\n負けても何も減りません。',
+  ] },
+];
+
+let list = [];
+let current = null;       // 表示中の説明
+let page = 0;
+const seen = () => (save.guide ??= {});
+
+function showPage() {
+  $('guideTitle').textContent = current.title;
+  $('guideText').textContent = current.pages[page];
+  $('guideNum').textContent = current.pages.length > 1 ? `${page + 1} / ${current.pages.length}` : '';
+  $('guideText').hidden = false;
+  $('guideList').hidden = true;
+  $('guideNext').hidden = page >= current.pages.length - 1;
+  $('guidePrev').hidden = page === 0;
+}
+
+export function initGuide(touch) {
+  list = steps(touch);
+  $('guideNext').onclick = () => { page++; showPage(); };
+  $('guidePrev').onclick = () => { page--; showPage(); };
+  $('taskClose').onclick = () => { save.guideOff = true; store(); $('task').hidden = true; };
+}
+
+// 工場に入ったとき。前から解放している基本の説明は、出し直さない
+export function enterGuide(sim) {
+  for (const g of GUIDES) if (g.quiet && g.when(sim)) seen()[g.id] = true;
+  store();
+}
+
+// 定期的に呼ぶ。busy は画面を開いているときや建築中。新しい説明があれば open() で出す
+export function updateGuide(sim, player, { below, busy, open }) {
+  const step = below || save.guideOff || sim.quest.open ? undefined : list.find(s => !s.done(sim, player));
+  $('task').hidden = !step;
+  if (step && $('taskText').textContent !== step.text) $('taskText').textContent = step.text;
+  if (busy) return;
+  const g = GUIDES.find(x => !seen()[x.id] && x.when(sim));
+  if (!g) return;
+  seen()[g.id] = true;
+  store();
+  current = g;
+  page = 0;
+  open();
+  showPage();
+}
+
+// メニューの「遊び方」。解放済みの説明を読み返せる
+export function guideMenu(sim) {
+  $('guideTitle').textContent = '❓ 遊び方';
+  $('guideNum').textContent = '';
+  $('guideText').hidden = true;
+  $('guidePrev').hidden = $('guideNext').hidden = true;
+  const box = $('guideList');
+  box.hidden = false;
+  box.textContent = '';
+  const add = (text, onclick) => {
+    const b = document.createElement('button');
+    b.className = 'sub';
+    b.textContent = text;
+    b.onclick = onclick;
+    box.append(b);
+  };
+  const unlocked = GUIDES.filter(g => seen()[g.id] || g.when(sim));
+  for (const g of unlocked) add(g.title, () => { current = g; page = 0; showPage(); });
+  add('👣 最初の手順をもう一度出す', () => { save.guideOff = false; store(); box.textContent = '左上に「次にやること」を出しました（終わった手順は出ません）'; });
+}

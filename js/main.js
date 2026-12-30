@@ -14,6 +14,7 @@ import { TANKS, MILK_MAX } from './endgame.js';
 import { UNDER_Y, HATCH, EXIT, walkable, objective, memoText, spots, dropCore } from './quest.js';
 import { $, toast, hud, buildBar, techTree, resetTree, collection, foundCard, yen } from './ui.js';
 import { hostRoom, joinRoom, probeRooms, PUBLIC_ROOMS, MAX_PLAYERS } from './net.js';
+import { initGuide, enterGuide, updateGuide, guideMenu } from './guide.js';
 
 const SAVE_KEY = 'find-spicy-factory';
 const PUBLIC_KEY = 'find-spicy-public';       // おまかせ部屋の工場は、自分の工場とは別に保存する
@@ -137,7 +138,7 @@ addEventListener('pagehide', () => { saveFactory(); net?.close(); });
 document.addEventListener('visibilitychange', saveFactory);
 
 // ---- 画面 ----
-const panels = ['tech', 'shelf', 'menu', 'found', 'memo', 'ending', 'office', 'rooms'];
+const panels = ['tech', 'shelf', 'menu', 'found', 'memo', 'ending', 'office', 'rooms', 'guide'];
 const panelOpen = () => panels.some(id => !$(id).hidden);
 function openPanel(id) {
   closePanels();
@@ -204,6 +205,7 @@ function enter() {
   yaw = 0; pitch = -0.12;
   resetViews();
   cmd({ c: 'bring', col: save.count });
+  enterGuide(sim);
   $('inviteBtn').hidden = !net;
   if (!touch) lock();
 }
@@ -555,6 +557,8 @@ $('buildBtn').onclick = toggleBuild;
 $('techBtn').onclick = () => openPanel('tech');
 $('officeBtn').onclick = () => openPanel('office');
 $('menuBtn').onclick = () => openPanel('menu');
+initGuide(touch);
+$('help').onclick = () => { openPanel('guide'); guideMenu(sim); };
 $('rotBtn').onclick = () => { buildDir = (buildDir + 1) % 4; };
 $('delBtn').onclick = removeAim;
 $('xrayBtn').onclick = xray;
@@ -1074,6 +1078,7 @@ renderer.setAnimationLoop(() => {
         ? `👹 暴走ポテチ Lv${boss.level + 1}　体力 ${Math.ceil(boss.hp)}/${boss.max}　残り ${Math.ceil(boss.time)}秒　🥛${milk}`
         : objective(sim.quest);
       $('officeBtn').hidden = !sim.quest.done;
+      updateGuide(sim, sim.player(myId), { below, busy: panelOpen() || !!build || boss.active, open: () => openPanel('guide') });
       if (!$('office').hidden) drawOffice();
       if (below) { $('sensor').hidden = $('buildBtn').hidden = $('next').hidden = true; }
       if (!$('tech').hidden) techTree(sim, buyTech);

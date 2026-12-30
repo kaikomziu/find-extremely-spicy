@@ -56,7 +56,7 @@ function build(sim, found, send, startBoss) {
     const r = rankOf(e.fame);
     const next = RANKS[r + 1];
     body.append(el('p', 'fx', `評判：${RANKS[r].name}（${e.fame}${next ? ` / ${next.fame}` : ''}）　売値 ×${rankMul(e.fame).toFixed(2)}　達成 ${e.filled} 件`));
-    body.append(el('p', 'note', '出荷口に届いた品物が、条件の合う注文に数えられます。山が無くなったら「次の山を搬入」してください。'));
+    body.append(el('p', 'note steps', '① いつも通り出荷するだけで、条件の合う注文に数えられる\n② 数がそろうと、お金と評判がもらえる（評判が上がると売値アップ）\n※山が無い時は「次の山を搬入」'));
     for (const o of e.orders) {
       const c = el('div', 'order');
       c.append(el('b', '', `${o.client}　${KIND_NAME[o.kind]} ×${o.need}　${FLAVOR_NAME[o.f]}`), el('small', '', `報酬 ${yen(o.reward)}・評判 +${o.fame}`));
@@ -69,7 +69,7 @@ function build(sim, found, send, startBoss) {
   }
 
   if (tab === 'lab') {
-    body.append(el('p', 'note', '見つけた激辛を2つ掛け合わせます。使っている味は味付け機で付き、材料2つの効果が全員に出ます。'));
+    body.append(el('p', 'note steps', '① 下から激辛を2つ選ぶ\n② 名前をつけて「開発する」\n→ 2つの効果が全員に出る。味付け機を通すと売値もアップ'));
     body.append(button('味を使わない（ふつうの味付け）', () => send({ a: 'use', i: -1 }), e.active === -1));
     e.recipes.forEach((r, i) => {
       body.append(button(`${i === e.active ? '✅ ' : ''}${r.name}（${byId(r.x).name}＋${byId(r.y).name}・売値 ×${r.mul}）`, () => send({ a: 'use', i }), i === e.active));
@@ -107,6 +107,6 @@ function build(sim, found, send, startBoss) {
 
   const b = e.boss;
   body.append(el('p', 'fx', `暴走ポテチ　次の相手：Lv${b.level + 1}（体力 ${bossHp(b.level).toLocaleString()}）　倒した数 ${b.level}`));
-  body.append(el('p', 'note', '始祖を起こすと、倉庫で暴れます。制限時間は3分です。\n・牛乳タンク（倉庫の左右の手前）で「使う」と牛乳を持てます\n・暴走ポテチを狙って「つかむ」で投げます\n・掘削アームと大型掘削機の近くに来ると、機械が殴ります\n・ぶつかると吹き飛ばされ、牛乳を落とします'));
+  body.append(el('p', 'note steps', '① 下のボタンで始祖を起こす（制限時間3分）\n② 左右の手前の牛乳タンクで「使う」→ 牛乳を持つ\n③ 暴走ポテチを狙って「掴む」で投げる\n※アームの近くに来ると機械も殴る。ぶつかると牛乳を落とす。負けても何も減らない'));
   body.append(button(b.active ? '対決中！' : '始祖を起こす', startBoss, b.active));
 }

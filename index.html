@@ -57,6 +57,7 @@
     <div id="info"></div>
   </div>
   <div id="quest" hidden></div>
+  <div id="task" hidden><b>👣 次にやること<button id="taskClose" aria-label="案内を消す">✕</button></b><p id="taskText"></p></div>
   <div id="sensor" hidden>
     <div id="sensorText"></div>
     <div class="bar"><i id="sensorBar"></i></div>
@@ -106,6 +107,7 @@
     <h2>休憩中</h2>
     <button data-close>仕事に戻る</button>
     <div id="roomRow" hidden><button id="roomCode" class="sub"></button></div>
+    <button id="help" class="sub">❓ 遊び方</button>
     <button id="mute" class="sub"></button>
     <button id="quit" class="sub">タイトルへ（自動で保存）</button>
   </div>
@@ -124,6 +126,17 @@
     <p id="roomsMsg"></p>
     <div id="roomList"></div>
     <div class="row"><button id="roomsReload">🔄 更新</button><button id="roomsCreate">＋ 公開の部屋を作る</button></div>
+  </div>
+</section>
+
+<section id="guide" class="screen card-panel" hidden>
+  <div class="card">
+    <h2 id="guideTitle"></h2>
+    <p id="guideText"></p>
+    <div id="guideList"></div>
+    <small id="guideNum"></small>
+    <div class="row"><button id="guidePrev">◀ もどる</button><button id="guideNext">次へ ▶</button></div>
+    <button data-close>閉じる</button>
   </div>
 </section>
 
