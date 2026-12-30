@@ -200,3 +200,11 @@ input:not([type=checkbox]){font:inherit;font-size:16px;padding:8px 12px;border-r
 #relics span,#mountainList span{display:block;font-size:12px;font-weight:normal;opacity:.85;white-space:normal}
 #mountainList button{text-align:left;padding:12px 14px}
 #dynBtn:disabled,#probeBtn:disabled{opacity:.4}
+/* 道具の鍛冶と今日の山 */
+#forgeList,#dailyBody{display:flex;flex-direction:column;gap:8px}
+#forgeList div,#dailyBody div{padding:10px 12px;border:1px solid rgba(255,255,255,.15);border-radius:10px}
+#forgeList div.none{opacity:.55}
+#forgeList span{display:block;font-size:12px;opacity:.85}
+#gearBtn{font-size:13px}
+/* 縦長の画面では、上の目標バーが左の案内に重ならないように下げる */
+@media (orientation:portrait){#quest{top:40%;white-space:nowrap}}

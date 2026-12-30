@@ -255,4 +255,66 @@ const priceBefore = t.priceMul();
 story({ kind: 'choose', v: 'share' });
 assert(t.end.story.choice === 'share' && t.priceMul() > priceBefore);
 assert.equal(new Sim(JSON.parse(JSON.stringify(t.serialize()))).end.story.choice, 'share');
+// 道具の育成・鉱脈・化石
+import { GEAR, FOSSILS, fossilMul, dailyPile, jstDate } from '../js/venture.js';
+const g = new Sim();
+assert.equal(g.buried.filter(b => b.kind === 'ore').length, 6, '鉱脈が1本ある');
+g.money = 1e7; g.vent.ore = 50; g.vent.shard = 5;
+const V = (a, more = {}) => g.command('me', { c: 'vent', a, ...more });
+V('forge'); V('forge'); V('forge'); V('forge');
+assert.equal(g.vent.gear, GEAR.length - 1);
+V('gear');
+assert.equal(g.player('me').gear, 0, '持ち替えると一周する');
+const digAt = b => { for (let k = 0; k < 800 && g.h[b.cell] > b.layer + 1; k++) g.take(b.cell, 40, 2); };
+const first = g.buried.find(b => b.kind === 'ore' && b.seq === 0);
+digAt(first);
+const ore = g.vent.ore;
+g.command('me', { c: 'dig', id: first.id });
+assert(g.vent.ore > ore && g.buried.find(b => b.seq === 1).hint, '次の塊が光る');
+FOSSILS[0].parts.forEach((_, i) => { (g.vent.fossils[FOSSILS[0].id] ??= [])[i] = true; });
+assert(Math.abs(fossilMul(g) - 1.1) < 1e-9);
+// 巨大な一枚：2人なら早い
+for (let n = 0; n < 50 && !g.buried.some(b => b.kind === 'giant'); n++) g.newPile();
+const giant = g.buried.find(b => b.kind === 'giant');
+assert(giant, '巨大な一枚が埋まる');
+digAt(giant);
+let steps = 0;
+while (g.buried.includes(giant) && steps < 200) {
+  for (const id of ['a', 'b']) g.command(id, { c: 'vent', a: 'pull', id: giant.id });
+  g.tick(0.1); steps++;
+}
+assert(steps < 40 && !g.buried.includes(giant), '2人で引くと早く抜ける');
+// 山の主
+const l = new Sim();
+l.quest.open = l.quest.done = true;
+l.depth = 3; l.newPile();
+assert(l.vent.lord && !l.vent.lord.awake && !l.vent.hazard);
+for (let k = 0; k < 3000 && !l.vent.lord.awake; k++) { l.take(28 * 56 + 28 + (k % 7 - 3) * 2 + (k % 5 - 2) * 112, 40, 4); l.tick(0.01); }
+assert(l.vent.lord.awake, '掘ると目を覚ます');
+for (let k = 0; k < 200 && l.vent.lord; k++) { l.player('me').wait = 0; l.command('me', { c: 'grab', cell: 28 * 56 + 28 }); }
+assert(!l.vent.lord && l.vent.shard === 1 && l.vent.lords === 1);
+// 熱い層：熱すぎると掴めず、水で冷ます
+const h = new Sim();
+h.vent.hazard = 'heat'; h.vent.heat = 100;
+const hc = h.h.findIndex(x => x > 20);
+h.command('me', { c: 'grab', cell: hc });
+assert.equal(h.player('me').carry, 0);
+h.command('me', { c: 'vent', a: 'water' });
+h.command('me', { c: 'vent', a: 'splash' });
+assert(h.vent.heat < 100);
+// 今日の山：同じ日は同じ形。終わると元の山に戻る
+const blocked = new Uint8Array(56 * 56);
+assert.deepEqual(dailyPile('2026-12-30', blocked), dailyPile('2026-12-30', blocked));
+const y = new Sim();
+const before_h = JSON.stringify([y.h, y.spicy, y.buried]);
+y.command('me', { c: 'vent', a: 'daily' });
+assert(y.vent.daily && y.vent.daily.date === jstDate() && !y.spicy.length);
+y.player('me').wait = 0;
+y.command('me', { c: 'grab', cell: y.h.findIndex(x => x > 20) });
+assert(y.vent.daily.scores.me > 0 && y.player('me').carry === 0);
+const y2 = new Sim(JSON.parse(JSON.stringify(y.serialize())));
+assert(y2.vent.daily, '途中で保存しても続きから');
+for (let k = 0; k < 1300; k++) y2.tick(0.1);
+assert(!y2.vent.daily && y2.money > 0);
+assert.equal(JSON.stringify([y2.h, y2.spicy, y2.buried]), before_h, '元の山に戻る');
 console.log('OK');

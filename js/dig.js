@@ -25,6 +25,8 @@ export const RELICS = [
   { id: 'crown', name: '最古の金冠', desc: 'ポテチの王のもの…？', depth: 9 },
 ];
 
+import { ventCollect } from './venture.js';
+
 export const newDig = () => ({ mountain: 'plain', depth: 0, buried: [], relics: {}, offers: [] });
 export const mountainOf = sim => MOUNTAINS[sim.mountain] ?? MOUNTAINS.plain;
 export const hasRelic = (sim, id) => !!sim.relics[id];
@@ -78,7 +80,7 @@ export function buryAll(sim) {
 // 物語で探している物を、今の山に埋める
 export function buryStory(sim) {
   const st = sim.end.story;
-  if (!sim.quest.done) return;
+  if (!sim.quest.done || sim.vent?.daily) return;
   const count = kind => sim.buried.filter(b => b.kind === kind).length;
   if (st.step === 0) for (let n = count('page'); n < Math.min(2, 4 - st.pages); n++) bury(sim, 'page', null);
   if (st.step === 3 && sim.depth >= 5 && !count('core')) bury(sim, 'core', null, 0.3);
@@ -102,6 +104,10 @@ export function collect(sim, b, pid) {
   } else if (b.kind === 'page') {
     sim.end.story.pages = Math.min(4, sim.end.story.pages + 1);
     sim.events.push({ e: 'q', text: `レシピの切れ端を掘り出した（${sim.end.story.pages}/4）` });
+  } else if (b.kind === 'ore' || b.kind === 'bone' || b.kind === 'giant') {
+    // 巨大な一枚は引っ張って抜く（拾う操作では取れない）
+    if (b.kind === 'giant') sim.buried.push(b);
+    else ventCollect(sim, b, pid);
   } else if (b.kind === 'core') {
     sim.end.story.core = true;
     sim.events.push({ e: 'q', text: '地の底の材料を掘り出した！' });
@@ -144,7 +150,7 @@ export function tool(sim, pid, c) {
 // 崩れる山の雪崩
 export function digTick(sim, dt) {
   for (const p of Object.values(sim.players)) if (p.fuse > 0) p.fuse -= dt;
-  if (sim.mountain !== 'slide' || (sim.slideWait = (sim.slideWait ?? 25) - dt) > 0) return;
+  if (sim.vent.daily || sim.mountain !== 'slide' || (sim.slideWait = (sim.slideWait ?? 25) - dt) > 0) return;
   sim.slideWait = 22 + Math.random() * 16;
   const high = [];
   for (let i = 0; i < sim.h.length; i++) if (sim.h[i] > 12) high.push(i);

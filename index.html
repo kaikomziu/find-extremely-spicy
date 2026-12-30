@@ -83,6 +83,7 @@
       <button id="rotBtn">⟳ 回転</button>
       <button id="delBtn">🗑 撤去</button>
     </div>
+    <button id="gearBtn" hidden></button>
     <button id="dynBtn" hidden>🧨<kbd>G</kbd></button>
     <button id="probeBtn" hidden>🔦<kbd>V</kbd></button>
     <button id="boomBtn" hidden>🌋<kbd>F</kbd></button>
@@ -118,6 +119,8 @@
     <button data-close class="big primary">仕事に戻る</button>
     <div id="roomRow" hidden><button id="roomCode" class="sub"></button></div>
     <button id="help" class="sub">❓ 遊び方</button>
+    <button id="forgeBtn" class="sub">⚒ 道具を鍛える</button>
+    <button id="dailyBtn" class="sub">📅 今日の山</button>
     <button id="officeBtn" class="sub" hidden>🏢 事務所（おまけ）</button>
     <button id="mute" class="sub"></button>
     <button id="quit" class="sub">タイトルへ（自動で保存）</button>
@@ -134,6 +137,16 @@
 <section id="mountain" class="panel" hidden>
   <header><h2>⛏ 次はどこを掘る？</h2><button data-close>✕ 閉じる</button></header>
   <div id="mountainList" class="scroll"></div>
+</section>
+
+<section id="forge" class="panel" hidden>
+  <header><h2>⚒ 道具の鍛冶</h2><button data-close>✕ 閉じる</button></header>
+  <div id="forgeList" class="scroll"></div>
+</section>
+
+<section id="daily" class="panel" hidden>
+  <header><h2>📅 今日の山</h2><button data-close>✕ 閉じる</button></header>
+  <div id="dailyBody" class="scroll"></div>
 </section>
 
 <section id="rooms" class="panel" hidden>

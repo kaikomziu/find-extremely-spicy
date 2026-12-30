@@ -1,5 +1,6 @@
 // 画面の文字まわり（HUD・技術ツリー・建築バー・コレクション）
 import { RELICS, mountainOf } from './dig.js';
+import { HAZARDS, FOSSILS } from './venture.js';
 import { SPICY, TECH, BRANCHES, MACHINES, STANDS, byId } from './data.js';
 import { CHIPS } from './sim.js';
 
@@ -30,7 +31,9 @@ export function hud(sim, me) {
   const lines = [
     `山の残り ${sim.chipsLeft().toLocaleString()} 枚（${Math.ceil(sim.leftRate() * 100)}%）`,
     `激辛 あと ${sim.spicy.length} 枚　第${sim.tier + 1}の山`,
-    `${mountainOf(sim).name}${sim.depth ? `・地下${sim.depth}層` : ''}`,
+    `${mountainOf(sim).name}${sim.depth ? `・地下${sim.depth}層` : ''}${sim.vent.hazard ? `・${HAZARDS[sim.vent.hazard].name}` : ''}`,
+    ...(sim.vent.hazard === 'heat' ? [`熱さ ${'🔥'.repeat(Math.ceil(sim.vent.heat / 20))} ${Math.round(sim.vent.heat)}%`] : []),
+    ...(sim.vent.ore || sim.vent.shard ? [`鉱石 ${sim.vent.ore}${sim.vent.shard ? `　主のかけら ${sim.vent.shard}` : ''}`] : []),
   ];
   if (sim.lv('arm')) lines.push(`電力 ${power.demand} / ${power.supply} kW${power.eff < 1 ? ' ⚠不足' : ''}`);
   $('info').textContent = lines.join('\n');
@@ -126,6 +129,12 @@ export function collection(sim, send) {
     const n = sim.relics[r.id] || 0;
     const d = el('div', n ? '' : 'none', n ? `💠 ${r.name} ×${n}` : '💠 ？？？');
     d.append(el('span', '', n ? r.desc + (r.buff ? `　【効果】${r.buff}` : '') : r.depth ? `地下${r.depth}層より下にある` : '山のどこかに埋まっている'));
+    box.append(d);
+  }
+  for (const f of FOSSILS) {
+    const got = f.parts.filter((_, i) => sim.vent.fossils[f.id]?.[i]);
+    const d = el('div', got.length ? '' : 'none', `🦴 ${f.name}（${got.length}/${f.parts.length}）`);
+    d.append(el('span', '', got.length === f.parts.length ? 'そろった！ 売値+10%。倉庫の右に展示中' : got.length ? `掘り出した部品：${got.join('・')}` : '化石の部品は山の中に埋まっている'));
     box.append(d);
   }
   const sel = $('standSel');

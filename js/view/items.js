@@ -26,6 +26,22 @@ export function itemMesh(kind) {
       spike.rotation.set(z * Math.PI / 2, 0, -x * Math.PI / 2);
       g.add(spike);
     }
+  } else if (kind === 'ore') {
+    g.add(solid(new THREE.DodecahedronGeometry(0.13), 0x39e6a0, 0.7));
+  } else if (kind === 'bone') {
+    const shaft = solid(new THREE.CylinderGeometry(0.035, 0.035, 0.34, 8), 0xe8dcc0, 0.3);
+    shaft.rotation.z = Math.PI / 2;
+    g.add(shaft);
+    for (const x of [-0.17, 0.17]) for (const z of [-0.04, 0.04]) {
+      const knob = solid(new THREE.SphereGeometry(0.05, 8, 6), 0xe8dcc0, 0.3);
+      knob.position.set(x, 0, z);
+      g.add(knob);
+    }
+  } else if (kind === 'giant') {
+    const chip = solid(new THREE.CylinderGeometry(0.62, 0.62, 0.09, 14), 0xf0b23a, 0.25);
+    chip.rotation.z = 0.5;
+    chip.position.y = 0.2;
+    g.add(chip, beam(0xffa040));
   } else if (kind === 'page') {
     g.add(solid(new THREE.BoxGeometry(0.26, 0.34, 0.02), 0xfff1c0, 0.6), beam(0xffd95a));
   } else {

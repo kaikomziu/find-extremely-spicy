@@ -192,7 +192,7 @@ export class PileView {
         this.itemMeshes.set(b.id, m);
       }
       const up = exposedItem(sim, b);
-      const through = !up && (probe || (compass && b.kind === 'relic'));
+      const through = !up && (probe || (compass && b.kind === 'relic') || !!b.hint);
       m.visible = up || through;
       if (!m.visible) continue;
       const trap = b.kind === 'trap';

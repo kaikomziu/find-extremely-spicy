@@ -4,6 +4,7 @@ import { newQuest, questCommand, questTick, HATCH } from './quest.js';
 import { newEnd, endCommand, endTick, onShip, activeRecipe, rankMul } from './endgame.js';
 import { extraTick, trophyCount } from './extra.js';
 import { newDig, mountainOf, MOUNTAINS, depthValue, digGrab, hasRelic, rollOffers, buryAll, buryStory, exposedItem, collect, checkTraps, tool, digTick } from './dig.js';
+import { newVent, ventPile, ventGrab, ventCommand, ventTick, ventFloors, gearOf, fossilMul, hitLord } from './venture.js';
 
 export const GRID = 56, CELL = 0.28, LAYER = 0.09, CHIPS = 3;  // CHIPS = 1段あたりの枚数
 export const PILE_X = 0, PILE_Z = -5;
@@ -42,6 +43,7 @@ export class Sim {
     this.col = {};                            // 見つけた激辛と枚数（部屋の全員で共有）
     this.stand = 'plate';
     Object.assign(this, newDig());
+    this.vent = newVent();
     this.pileStart = 117000;
     this.checkWait = 0;
     this.nextId = 1;
@@ -88,7 +90,7 @@ export class Sim {
   priceMul() {
     return (1 + this.lv('price') * 0.1) * (1 + this.lv('brand') * 0.25) * (1 + this.lv('export') * 0.5)
       * Math.pow(1.6, this.tier) * (this.hasFx('gold') ? 1.25 : 1) * rankMul(this.end.fame) * (1 + trophyCount(this) * 0.1) * (this.end.story.choice === 'share' ? 1.5 : 1)
-      * mountainOf(this).value * depthValue(this) * (this.hasFx('swamp') ? 1.2 : 1);
+      * mountainOf(this).value * depthValue(this) * (this.hasFx('swamp') ? 1.2 : 1) * fossilMul(this);
   }
   beltSpeed() { return (0.8 + this.lv('motor') * 0.3) * (this.lv('express') ? 1.5 : 1) * (this.hasFx('bluefire') ? 1.2 : 1); }
   armRange(type) { return (type === 'excavator' ? 4.5 : 1.9) + this.lv('armreach') * 0.6; }
@@ -110,6 +112,7 @@ export class Sim {
     const only = mountainOf(this).only;
     if (only) { this.spicy.pop(); this.hideSpicy(only); }
     buryAll(this);
+    ventPile(this);
     this.pileStart = this.chipsLeft();
     this.pileVersion++;
   }
@@ -135,7 +138,7 @@ export class Sim {
   leftRate() { return this.chipsLeft() / this.pileStart; }
 
   checkCleared() {
-    if (this.quest.open || this.spicy.length || this.leftRate() > CLEAR_RATE) return;
+    if (this.vent.daily || this.quest.open || this.spicy.length || this.leftRate() > CLEAR_RATE) return;
     this.buried = [];
     this.h.fill(0);
     this.pileVersion++;
@@ -148,7 +151,7 @@ export class Sim {
   floors() {
     const map = new Map(this.spicy.map(s => [s.cell, s.layer + 1]));
     for (const b of this.buried) if (b.kind !== 'trap') map.set(b.cell, b.layer + 1);
-    return map;
+    return ventFloors(this, map);
   }
   exposed(s) { return this.h[s.cell] <= s.layer + 1; }
   heightAt(x, z) { const i = cellAt(x, z); return i < 0 ? 0 : this.h[i] * LAYER; }
@@ -250,13 +253,16 @@ export class Sim {
         break;
       case 'grab': {
         if (!int(c.cell) || c.cell < 0 || c.cell >= this.h.length || p.wait > 0) break;
+        if (ventGrab(this, p, pid, c.cell)) break;
         const room = this.capacity() - p.carry;
         if (room < CHIPS) { this.events.push({ e: 'full', to: pid }); break; }
-        const got = this.take(c.cell, Math.ceil(Math.min(this.grabAmount(p), room) / CHIPS)) * CHIPS;
+        const gear = gearOf(this, p), oily = this.vent.oil.includes(c.cell);
+        const want = this.grabAmount(p) * gear.mul * (oily ? 0.5 : 1);
+        const got = this.take(c.cell, Math.ceil(Math.min(want, room) / CHIPS), gear.radius) * CHIPS;
         if (!got) break;
         p.wait = this.grabDelay() * 0.9;
         p.carry += got;
-        p.value += got;
+        p.value += oily ? got * 2 : got;
         this.events.push({ e: 'grab', to: pid, n: got });
         checkTraps(this, pid, c.cell);
         break;
@@ -287,8 +293,13 @@ export class Sim {
         if (b && b.kind !== 'trap' && exposedItem(this, b)) collect(this, b, pid);
         break;
       }
+      case 'vent':
+        ventCommand(this, pid, c);
+        break;
       case 'tool':
+        if (this.vent.daily) break;
         tool(this, pid, c);
+        hitLord(this, 8);
         break;
       case 'buy': {
         const t = TECH.find(x => x.id === c.id);
@@ -334,7 +345,7 @@ export class Sim {
         break;
       // 次に掘る場所を選ぶ。down は今の場所の下の層、数字は運んでくる山
       case 'next': {
-        if (!this.quest.done || this.spicy.length) break;
+        if (!this.quest.done || this.spicy.length || this.vent.daily) break;
         const kind = c.pick === 'down' ? this.mountain : this.offers[c.pick];
         if (!MOUNTAINS[kind]) break;
         this.depth = c.pick === 'down' ? this.depth + 1 : 0;
@@ -387,7 +398,10 @@ export class Sim {
     }
     const eff = this.power().eff;
     const speed = this.beltSpeed() * Math.max(0.2, eff);
+    ventTick(this, dt);
     for (const m of this.machines.values()) {
+      // 今日の山の間は、機械は止まる
+      if (this.vent.daily) break;
       if (m.type === 'arm' || m.type === 'excavator') this.tickArm(m, dt * eff);
       if (m.type === 'generator' && m.fuel > 0) m.fuel = Math.max(0, m.fuel - dt * 4);
       this.tickItems(m, dt, speed);
@@ -425,9 +439,10 @@ export class Sim {
       this.pileVersion++;
       item = { k: 'spicy', type: near.type, n: 1, v: 1 };
     } else {
+      const floors = this.floors();
       let best = -1, score = -Infinity;
       for (let i = 0; i < this.h.length; i++) {
-        if (this.h[i] <= this.floorOf(i)) continue;
+        if (this.h[i] <= (floors.get(i) ?? 0)) continue;
         const d = Math.hypot(cellX(i) - x, cellZ(i) - z);
         if (d <= range && this.h[i] - d * 3 > score) { best = i; score = this.h[i] - d * 3; }
       }
@@ -526,7 +541,7 @@ export class Sim {
   serialize(withPile = true) {
     return {
       money: this.money, tier: this.tier, tech: this.tech, stats: this.stats, nextId: this.nextId,
-      mountain: this.mountain, depth: this.depth, buried: this.buried, relics: this.relics, offers: this.offers,
+      vent: this.vent, mountain: this.mountain, depth: this.depth, buried: this.buried, relics: this.relics, offers: this.offers,
       h: withPile ? this.h : undefined, spicy: this.spicy, mv: this.machineVersion, quest: this.quest, end: this.end, slots: this.slots, col: this.col, stand: this.stand, pileStart: this.pileStart,
       machines: [...this.machines.values()],
     };
@@ -543,6 +558,7 @@ export class Sim {
     if (d.slots) this.slots = [...d.slots];
     this.col = { ...d.col };
     this.stand = d.stand ?? 'plate';
+    this.vent = { ...newVent(), ...d.vent };
     this.mountain = d.mountain ?? 'plain';
     this.depth = d.depth ?? 0;
     this.buried = (d.buried ?? []).map(b => ({ ...b }));

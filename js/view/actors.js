@@ -26,6 +26,14 @@ export function makeHands(camera) {
   box(tools.scoop, 0.17, 0.02, 0.2, steel, 0, 0.01, -0.45);
   cyl(tools.vacuum, 0.055, 0.055, 0.42, dark, 0, 0.03, -0.28).rotation.x = Math.PI / 2;
   cyl(tools.vacuum, 0.11, 0.055, 0.1, steel, 0, 0.03, -0.52).rotation.x = Math.PI / 2;
+  tools.pick = new THREE.Group();
+  cyl(tools.pick, 0.016, 0.016, 0.4, dark, 0, 0.02, -0.24).rotation.x = Math.PI / 2;
+  box(tools.pick, 0.3, 0.03, 0.035, steel, 0, 0.02, -0.44);
+  for (const x of [-0.17, 0.17]) box(tools.pick, 0.07, 0.022, 0.025, steel, x, 0.02, -0.41).rotation.y = x * 4;
+  tools.drill = new THREE.Group();
+  box(tools.drill, 0.11, 0.12, 0.22, std(0xe0b21b), 0, 0.04, -0.2);
+  cyl(tools.drill, 0.035, 0.035, 0.22, steel, 0, 0.04, -0.42).rotation.x = Math.PI / 2;
+  cyl(tools.drill, 0.004, 0.035, 0.14, dark, 0, 0.04, -0.6).rotation.x = -Math.PI / 2;
   Object.values(tools).forEach(t => right.add(t));
 
   const held = new THREE.Group();
@@ -43,8 +51,8 @@ export function makeHands(camera) {
   let swing = 0;
   return {
     swing() { swing = 1; },
-    update(dt, time, sim, carryRatio, moving) {
-      const tool = sim.lv('vacuum') ? 'vacuum' : sim.lv('scoop') ? 'scoop' : sim.lv('tongs') ? 'tongs' : null;
+    update(dt, time, sim, carryRatio, moving, gear = 0) {
+      const tool = gear ? [null, 'scoop', 'pick', 'drill'][gear] : sim.lv('vacuum') ? 'vacuum' : sim.lv('scoop') ? 'scoop' : sim.lv('tongs') ? 'tongs' : null;
       for (const [k, t] of Object.entries(tools)) t.visible = k === tool;
       swing = Math.max(0, swing - dt * 4);
       const k = Math.sin(swing * Math.PI);
