@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Find the Extremely spicy🔥</title>
 <link rel="icon" href="data:,">
+<!-- iPhone はホーム画面に追加すると全画面になる -->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="激辛ポテチ">
 <link rel="stylesheet" href="css/style.css">
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}</script>
@@ -43,6 +49,7 @@
     <div class="bar"><i id="carryBar"></i></div>
     <div id="info"></div>
   </div>
+  <div id="quest" hidden></div>
   <div id="sensor" hidden>
     <div id="sensorText"></div>
     <div class="bar"><i id="sensorBar"></i></div>
@@ -98,6 +105,19 @@
 </section>
 
 <!-- 発見 -->
+<section id="memo" class="screen card-panel" hidden>
+  <div class="card"><h2 id="memoTitle"></h2><p id="memoText"></p><button data-close>閉じる</button></div>
+</section>
+<section id="ending" class="screen card-panel" hidden>
+  <div class="card">
+    <h2>始祖を持ち帰った🔥</h2>
+    <p>始祖の激辛は、地上の金の台座に飾られた。<br>初代工場長が隠した「世界でいちばん辛い一枚」は、もう埋もれることはない。</p>
+    <p id="endStats" class="fx"></p>
+    <p class="credit">Find the Extremely spicy🔥<br>制作：かるわか ／ AI（Claude Code）で作成</p>
+    <button data-close>工場に戻る</button>
+  </div>
+</section>
+
 <section id="found" class="screen" hidden>
   <div class="card">
     <p class="rare" id="foundRare"></p>

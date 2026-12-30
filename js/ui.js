@@ -27,12 +27,12 @@ export function hud(sim, me) {
   $('carryBar').style.width = `${Math.min(100, (me.carry / cap) * 100)}%`;
   const power = sim.power();
   const lines = [
-    `山の残り ${sim.chipsLeft().toLocaleString()} 枚`,
+    `山の残り ${sim.chipsLeft().toLocaleString()} 枚（${Math.ceil(sim.leftRate() * 100)}%）`,
     `激辛 あと ${sim.spicy.length} 枚　第${sim.tier + 1}の山`,
   ];
   if (sim.lv('arm')) lines.push(`電力 ${power.demand} / ${power.supply} kW${power.eff < 1 ? ' ⚠不足' : ''}`);
   $('info').textContent = lines.join('\n');
-  $('next').hidden = sim.spicy.length > 0;
+  $('next').hidden = !sim.quest.done || sim.spicy.length > 0;
   $('buildBtn').hidden = !sim.lv('belt');
 }
 

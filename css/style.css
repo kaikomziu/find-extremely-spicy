@@ -87,6 +87,9 @@ input:not([type=checkbox]){font:inherit;font-size:16px;padding:8px 12px;border-r
 .rare{font-weight:bold;letter-spacing:2px}
 .fx{background:rgba(255,200,60,.15);border-radius:8px;padding:8px}
 
+#quest{position:fixed;left:50%;top:calc(52px + env(safe-area-inset-top));transform:translateX(-50%);background:rgba(18,20,24,.8);border-bottom:3px solid #ff5a1f;border-radius:6px;padding:7px 14px;font-size:13px;font-weight:bold;width:max-content;max-width:min(420px,92vw);text-align:center;pointer-events:none}
+.card-panel{z-index:6;background:rgba(10,8,6,.8)}
+.card-panel p{white-space:pre-line;line-height:1.8;font-size:14px}
 #burn{position:fixed;inset:0;pointer-events:none;opacity:0;box-shadow:inset 0 0 120px 40px #ff3a00;z-index:6}
 #burn.on{animation:burn 1.4s ease-out}
 @keyframes burn{0%{opacity:0}15%{opacity:1}100%{opacity:0}}
@@ -97,7 +100,8 @@ input:not([type=checkbox]){font:inherit;font-size:16px;padding:8px 12px;border-r
   #money{font-size:20px}
   #sensor{top:calc(64px + env(safe-area-inset-top));left:auto;right:10px;transform:none;width:170px;font-size:12px}
   #topRight button{font-size:12px;padding:6px 9px}
-  #toasts{top:170px}
+  #toasts{top:250px}
+  #quest{top:calc(150px + env(safe-area-inset-top));font-size:12px}
 }
 @media (max-height:500px){
   h1{font-size:28px}

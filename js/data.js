@@ -1,5 +1,5 @@
 // ゲーム全体の定数。版を上げるときはここと CHANGELOG.md・README.md を揃える
-export const VERSION = 'v0.2.0';
+export const VERSION = 'v0.3.0';
 
 // 激辛ポテチの図鑑。飾り棚に置くと fx の効果がつく
 export const SPICY = [

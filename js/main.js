@@ -7,6 +7,8 @@ import { buildWorld, SHELF_POS } from './view/world.js';
 import { PileView } from './view/pileview.js';
 import { MachineView, buildModel } from './view/machines.js';
 import { makeHands, Others } from './view/actors.js';
+import { buildUnder } from './view/under.js';
+import { UNDER_Y, HATCH, EXIT, walkable, objective, memoText, spots, dropCore } from './quest.js';
 import { $, toast, hud, buildBar, techTree, resetTree, collection, foundCard, yen } from './ui.js';
 import { hostRoom, joinRoom } from './net.js';
 
@@ -33,6 +35,9 @@ const handRoot = camera.children[0];
 const pileView = new PileView(scene, touch);
 const machineView = new MachineView(scene);
 const others = new Others(scene);
+const under = buildUnder(scene, touch);
+camera.add(under.held);
+under.held.position.set(0, -0.22, -0.55);
 
 const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.09, 4), new THREE.MeshBasicMaterial({ color: 0xd14bff, depthTest: false }));
 arrow.geometry.rotateX(Math.PI / 2);
@@ -65,8 +70,9 @@ let buildDir = 0;
 let buildList = [];
 let barKey = '';
 let ghost = null;
-let aim = { pile: null, tile: null, spicy: null, shelf: false };
+let aim = { pile: null, tile: null, spicy: null, shelf: false, spot: null };
 let holding = false;
+let below = false;            // 地下にいるか
 let lastTile = null;
 let shake = 0, pillarTimer = 8, pillarLeft = 0, xrayLeft = 0;
 const sent = { pos: 0, state: 0, pileVersion: -1, queue: [] };
@@ -93,14 +99,18 @@ function saveFactory() {
 function loadFactory() {
   const text = localStorage.getItem(SAVE_KEY);
   if (!text) return new Sim();
-  try { return new Sim(JSON.parse(text)); }
+  try {
+    const loaded = new Sim(JSON.parse(text));
+    loaded.quest.holder = null;           // 脱出の途中で閉じたら、始祖は台座に戻る
+    return loaded;
+  }
   catch (e) { console.warn('保存データを読めませんでした', e); return new Sim(); }
 }
 addEventListener('pagehide', saveFactory);
 document.addEventListener('visibilitychange', saveFactory);
 
 // ---- 画面 ----
-const panels = ['tech', 'shelf', 'menu', 'found'];
+const panels = ['tech', 'shelf', 'menu', 'found', 'memo', 'ending'];
 const panelOpen = () => panels.some(id => !$(id).hidden);
 function openPanel(id) {
   closePanels();
@@ -140,6 +150,7 @@ function setBuild(type) {
   }
 }
 const toggleBuild = () => {
+  if (below) return;
   if (build) setBuild(null);
   else if (sim.lv('belt')) setBuild('belt');
   else toast('先に技術ツリーで「コンベア図面」を取ろう');
@@ -151,6 +162,7 @@ function enter() {
   $('hud').hidden = false;
   closePanels();
   setBuild(null);
+  below = false;
   pos.set((Math.random() - 0.5) * (net ? 3 : 0), 0, 7);
   yaw = 0; pitch = -0.12;
   resetViews();
@@ -170,6 +182,7 @@ function leave(message) {
   net?.close();
   net = null;
   playing = false;
+  below = false;
   myId = 'me';
   roster = [];
   sim = new Sim();
@@ -195,6 +208,10 @@ function onEvent(e) {
   else if (e.e === 'next') { toast('🚚 新しい山が搬入された！'); sfx.boom(); }
   else if (e.e === 'lost') toast(`😱 ${byId(e.type).name}を出荷してしまった！山に戻って隠れた（スキャナーで防げる）`);
   else if (e.e === 'found') found(byId(e.type), e.by);
+  else if (e.e === 'q') toast(e.text);
+  else if (e.e === 'qs') questSound(e.kind);
+  else if (e.e === 'hatch') { toast('🕳 山の底から、古い鉄の扉が現れた…！'); sfx.boom(); shake = 0.3; }
+  else if (e.e === 'ending') ending();
 }
 
 function found(type, by) {
@@ -217,12 +234,60 @@ function found(type, by) {
   foundCard(type, auto ? '（棚に飾ったので効果発動中）' : has(type.id) ? '（効果発動中）' : '（棚に飾ると発動）');
 }
 
+// ---- 地下 ----
+function questSound(kind) {
+  if (kind === 'fail') sfx.boom();
+  else if (kind === 'alarm') { sfx.boom(); shake = 0.6; }
+  else if (kind === 'pick') sfx.coin();
+  else sfx.place();
+}
+const nearHatch = () => !below && sim.quest.open && sim.heightAt(HATCH.x, HATCH.z) < 0.05 && Math.hypot(pos.x - HATCH.x, pos.z - HATCH.z) < 2.4;
+function goBelow(down) {
+  below = down;
+  setBuild(null);
+  if (down) { pos.set(EXIT.x, UNDER_Y, EXIT.z - 1.8); yaw = 0; }
+  else { pos.set(HATCH.x, 0, HATCH.z + 2.8); yaw = Math.PI; }
+  pitch = -0.1;
+  sfx.boom();
+}
+function interact(spot) {
+  if (spot.memo !== undefined) {
+    const [title, text] = memoText(sim.quest, spot.memo);
+    $('memoTitle').textContent = title;
+    $('memoText').textContent = text;
+    openPanel('memo');
+  } else if (spot.a === 'exit') {
+    if (sim.quest.holder === myId) cmd({ c: 'q', a: 'exit' });
+    goBelow(false);
+  } else cmd({ c: 'q', a: spot.a, i: spot.i });
+}
+function ending() {
+  if (below) goBelow(false);
+  const t = sim.quest.clearTime;
+  $('endStats').textContent = `クリア時間　${Math.floor(t / 3600)}時間${Math.floor((t % 3600) / 60)}分${t % 60}秒\n売った枚数　${sim.stats.sold.toLocaleString()}枚\n総売上　${yen(sim.stats.earned)}\n集めた激辛　${Object.keys(save.count).length}種`;
+  openPanel('ending');
+  sfx.found();
+}
+
 // ---- 狙い ----
 const raycaster = new THREE.Raycaster();
 const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 function updateAim() {
   raycaster.setFromCamera({ x: 0, y: 0 }, camera);
   const ray = raycaster.ray;
+  aim.spot = null;
+  if (below) {
+    aim.pile = aim.tile = aim.spicy = null;
+    aim.shelf = false;
+    let near = 0.7;
+    for (const s of spots(sim.quest)) {
+      const p = new THREE.Vector3(s.x, UNDER_Y + s.y, s.z);
+      if (p.distanceTo(camera.position) > (s.far ?? 2.8)) continue;
+      const d = ray.distanceToPoint(p);
+      if (d < near) { near = d; aim.spot = s; }
+    }
+    return;
+  }
   aim.pile = pileView.raycast(ray, sim.reach() + 0.8);
   const hit = ray.intersectPlane(floorPlane, new THREE.Vector3());
   aim.tile = hit && hit.distanceTo(ray.origin) < 9 ? { x: Math.floor(hit.x), z: Math.floor(hit.z) } : null;
@@ -241,6 +306,7 @@ function updateAim() {
 }
 
 function nearShipper() {
+  if (below) return false;
   for (const m of sim.machines.values()) {
     if (m.type === 'shipper' && Math.hypot(m.x + 0.5 - pos.x, m.z + 0.5 - pos.z) < 1.7) return true;
   }
@@ -249,6 +315,7 @@ function nearShipper() {
 
 // 左クリック（掴むボタン）を押している間
 function act(first) {
+  if (below) { if (first && aim.spot) interact(aim.spot); return; }
   if (build) return placeAim(first);
   if (aim.spicy) { if (first) cmd({ c: 'pick', id: aim.spicy.id }); return; }
   if (aim.shelf) { if (first) openPanel('shelf'); return; }
@@ -287,13 +354,15 @@ function removeAim() {
 }
 
 function use() {
-  if (aim.shelf) openPanel('shelf');
+  if (below) { if (aim.spot) interact(aim.spot); return; }
+  if (nearHatch()) goBelow(true);
+  else if (aim.shelf) openPanel('shelf');
   else if (nearShipper()) cmd({ c: 'sell' });
   else if (aim.spicy) cmd({ c: 'pick', id: aim.spicy.id });
 }
 
 function boom() {
-  if (has('jolokia') && aim.pile) cmd({ c: 'boom', cell: aim.pile.cell });
+  if (!below && has('jolokia') && aim.pile) cmd({ c: 'boom', cell: aim.pile.cell });
 }
 function xray() {
   if (has('wasabi')) { xrayLeft = 4; sfx.skill(); }
@@ -427,6 +496,7 @@ const hostHandlers = {
     if (!p) return;
     roster = roster.filter(x => x !== p);
     delete sim.players[id];
+    dropCore(sim, id);
     toast(`${p.name} が退勤しました`);
   },
 };
@@ -479,6 +549,16 @@ async function connect(asHost, fresh) {
   connecting = false;
 }
 
+// スマホは全画面にする。ブラウザの決まりで、画面を触った直後にしか切り替えられない
+function goFullscreen() {
+  const el = document.documentElement;
+  if (!touch || document.fullscreenElement || document.webkitFullscreenElement) return;
+  const request = el.requestFullscreen ?? el.webkitRequestFullscreen;
+  request?.call(el)?.catch?.(e => console.warn('全画面にできませんでした', e));
+}
+// 戻る操作などで全画面が解けたら、次に触ったときに戻す
+addEventListener('pointerup', e => { if (playing && e.pointerType === 'touch') goFullscreen(); });
+
 function start(fresh) {
   sim = fresh ? new Sim() : loadFactory();
   sim.hostId = myId;
@@ -486,13 +566,20 @@ function start(fresh) {
 }
 function startButton(fresh) {
   if (fresh && hasSave() && !confirm('いまの工場を消して、最初から始めますか？（コレクションは残ります）')) return;
+  goFullscreen();
   if ($('multi').checked) connect(true, fresh);
   else start(fresh);
 }
 $('cont').onclick = () => startButton(false);
 $('new').onclick = () => startButton(true);
-$('join').onclick = () => connect(false);
-$('multi').onchange = () => { $('multiBox').hidden = !$('multi').checked; $('netMsg').textContent = ''; };
+$('join').onclick = () => { goFullscreen(); connect(false); };
+$('multi').onchange = () => {
+  const on = $('multi').checked;
+  $('multiBox').hidden = !on;
+  $('netMsg').textContent = '';
+  $('cont').textContent = on ? 'つづきから（この工場で部屋を作る）' : contLabel;
+};
+const contLabel = $('cont').textContent;
 
 // ---- 時間を進める。裏のタブでも動くように描画とは分ける ----
 let lastTick = performance.now();
@@ -545,11 +632,16 @@ function move(dt) {
   if (len < 0.1) return false;
   if (len > 1) { f /= len; r /= len; }
   let speed = sim.walkSpeed(save.slots) * (keys.has('ShiftLeft') ? 1.35 : 1);
+  if (below) speed = Math.min(speed, 4.5);
   if (sim.heightAt(pos.x, pos.z) > 0.3) speed *= 0.6;           // 山の上は歩きにくい
   const dx = (-Math.sin(yaw) * f + Math.cos(yaw) * r) * speed * dt;
   const dz = (-Math.cos(yaw) * f - Math.sin(yaw) * r) * speed * dt;
   const limit = ROOM - 0.6;
   const tryMove = (x, z) => {
+    if (below) {
+      if (walkable(sim.quest, x, z)) { pos.x = x; pos.z = z; }
+      return;
+    }
     // 機械にはぶつかる。山は一段ずつなら登れる
     if (blockedAt(x, z) && !blockedAt(pos.x, pos.z)) return;
     if (sim.heightAt(x, z) - pos.y > 0.55) return;
@@ -563,7 +655,7 @@ function move(dt) {
 
 // ---- 激辛の手がかり ----
 function sensor() {
-  const on = sim.lv('sensor') > 0;
+  const on = sim.lv('sensor') > 0 && !below && sim.spicy.length > 0;
   $('sensor').hidden = !on;
   arrow.visible = false;
   if (!on) return;
@@ -588,7 +680,9 @@ function sensor() {
 
 function prompt() {
   let text = '';
-  if (build) text = `${MACHINES[build].name} ${yen(MACHINES[build].cost)}${touch ? '' : '　クリック：建てる　R：回転　X：撤去　B：やめる'}`;
+  if (below) text = aim.spot ? `${touch ? '掴む' : 'クリック'}：${aim.spot.text}` : '';
+  else if (nearHatch()) text = `${touch ? '使う' : 'E'}：地下へ降りる`;
+  else if (build) text = `${MACHINES[build].name} ${yen(MACHINES[build].cost)}${touch ? '' : '　クリック：建てる　R：回転　X：撤去　B：やめる'}`;
   else if (aim.spicy) text = `${touch ? '掴む' : 'クリック'}：${byId(aim.spicy.type).name}を拾う！`;
   else if (aim.shelf) text = `${touch ? '使う' : 'E'}：コレクションを飾る`;
   else if (aim.pile) text = me().carry >= sim.capacity() - 2 ? 'もう持てない。出荷口へ！' : `${touch ? '掴む' : '長押し'}：つかむ`;
@@ -604,7 +698,7 @@ renderer.setAnimationLoop(() => {
   let moving = false;
   if (playing) {
     moving = move(dt);
-    const ground = sim.heightAt(pos.x, pos.z);
+    const ground = below ? UNDER_Y : sim.heightAt(pos.x, pos.z);
     pos.y += (ground - pos.y) * Math.min(1, dt * 10);
     camera.position.set(pos.x, pos.y + 1.6 + (moving ? Math.sin(time * 9) * 0.02 : 0), pos.z);
     camera.rotation.set(pitch, yaw, 0);
@@ -626,6 +720,10 @@ renderer.setAnimationLoop(() => {
   pileView.syncSpicy(sim, time, xrayLeft > 0);
   machineView.update(sim, time, dt);
   world.updateShelf(save.slots, save.stand, time);
+  under.update(sim, time);
+  under.held.visible = playing && sim.quest.holder === myId;
+  under.held.rotation.set(1, time, 0);
+  if (playing && sim.quest.holder && below) shake = Math.max(shake, 0.035);
   others.sync(playing ? roster : [], myId, dt);
   handRoot.visible = playing;
 
@@ -655,6 +753,9 @@ renderer.setAnimationLoop(() => {
       hud(sim, me());
       $('xrayBtn').hidden = !has('wasabi');
       $('boomBtn').hidden = !has('jolokia');
+      $('quest').hidden = !sim.quest.open || sim.quest.done;
+      $('quest').textContent = objective(sim.quest);
+      if (below) { $('sensor').hidden = $('buildBtn').hidden = $('next').hidden = true; }
       if (!$('tech').hidden) techTree(sim, buyTech);
       if (build) refreshBar();
     }
@@ -680,6 +781,6 @@ if (invited) {
 if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
   window.__game = {
     get sim() { return sim; }, get roster() { return roster; }, get net() { return net; }, pos, TECH, cmd, cellAt,
-    look(y, p) { yaw = y; pitch = p; }, setBuild, openPanel, closePanels,
+    look(y, p) { yaw = y; pitch = p; }, setBuild, openPanel, closePanels, goBelow, interact, use, get aim() { return aim; },
   };
 }

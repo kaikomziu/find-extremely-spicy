@@ -41,4 +41,35 @@ if (s) {
   assert(!sim.spicy.includes(s));
 }
 assert(sim.h.every(v => v >= 0) && sim.h.length === GRID * GRID);
+// 第2章：削り切ると扉が出て、仕掛けを解いて脱出すると結末
+import { walkable, VALVES } from '../js/quest.js';
+const q2 = new Sim();
+q2.command('me', { c: 'q', a: 'fuse', i: 0 });
+assert.equal(q2.quest.carried, 0, '扉が出る前は何もできない');
+q2.spicy = [];
+q2.h.fill(0);
+q2.tick(1.1);
+assert(q2.quest.open, '削り切ると扉が出る');
+const Q = (a, i) => q2.command('me', { c: 'q', a, i });
+assert(!walkable(q2.quest, 0, 3.5));
+for (const i of [0, 1, 2]) Q('fuse', i);
+Q('box');
+assert(walkable(q2.quest, 0, 3.5), '電気で扉が開く');
+Q('valve', q2.quest.valveOrder[1]);
+assert.equal(q2.quest.valveStep, 0, '順番違いは最初から');
+for (const i of q2.quest.valveOrder) Q('valve', i);
+for (const id of ['aotou', 'habanero', 'mala', 'reaper']) Q('statue', q2.quest.statues.indexOf(id));
+assert.equal(q2.quest.statueStep, 4);
+Q('core');
+assert.equal(q2.quest.holder, null, 'レバーの前は取れない');
+for (const i of [0, 1, 2]) Q('lever', i);
+Q('core');
+assert.equal(q2.quest.holder, 'me');
+for (let i = 0; i < 920; i++) q2.tick(0.1);
+assert.equal(q2.quest.holder, null, '時間切れで台座に戻る');
+Q('core');
+Q('exit');
+assert(q2.quest.done && q2.events.some(e => e.e === 'ending'));
+assert(new Sim(JSON.parse(JSON.stringify(q2.serialize()))).quest.done);
+assert.equal(VALVES.length, 4);
 console.log('OK');

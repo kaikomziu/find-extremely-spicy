@@ -1,11 +1,13 @@
 // ゲームの中身（描画なし）。一人のときもマルチのホストも、これを進めるだけ
 import { SPICY, TECH, MACHINES } from './data.js';
+import { newQuest, questCommand, questTick, HATCH } from './quest.js';
 
 export const GRID = 56, CELL = 0.28, LAYER = 0.09, CHIPS = 3;  // CHIPS = 1段あたりの枚数
 export const PILE_X = 0, PILE_Z = -5;
 export const ROOM = 20;                                        // 床は -20〜20
 export const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];        // 北・東・南・西
 const R = 26, SLOPE = 4, SPICY_PER_PILE = 5;
+const CLEAR_RATE = 0.02;   // 残りがこの割合になったら、かすを掃いて床が出る
 const HALF = (GRID - 1) / 2;
 
 export const cellX = i => (i % GRID - HALF) * CELL + PILE_X;
@@ -31,6 +33,9 @@ export class Sim {
     this.stats = { sold: 0, earned: 0, found: 0, time: 0 };
     this.pileVersion = 0;
     this.machineVersion = 0;
+    this.quest = newQuest();
+    this.pileStart = 117000;
+    this.checkWait = 0;
     this.nextId = 1;
     if (data) this.load(data);
     else {
@@ -79,6 +84,7 @@ export class Sim {
     }
     this.spicy = [];
     for (let n = 0; n < SPICY_PER_PILE; n++) this.hideSpicy(this.pickType());
+    this.pileStart = this.chipsLeft();
     this.pileVersion++;
   }
 
@@ -99,6 +105,17 @@ export class Sim {
   }
 
   chipsLeft() { return this.h.reduce((a, b) => a + b, 0) * CHIPS; }
+  // 山の残り（0〜1）
+  leftRate() { return this.chipsLeft() / this.pileStart; }
+
+  checkCleared() {
+    if (this.quest.open || this.spicy.length || this.leftRate() > CLEAR_RATE) return;
+    this.h.fill(0);
+    this.pileVersion++;
+    this.quest.open = true;
+    this.events.push({ e: 'hatch' });
+  }
+
   floorOf(i) { const s = this.spicy.find(x => x.cell === i); return s ? s.layer + 1 : 0; }
   exposed(s) { return this.h[s.cell] <= s.layer + 1; }
   heightAt(x, z) { const i = cellAt(x, z); return i < 0 ? 0 : this.h[i] * LAYER; }
@@ -154,6 +171,7 @@ export class Sim {
 
   canPlace(type, x, z) {
     if (x < -ROOM || z < -ROOM || x >= ROOM || z >= ROOM || this.at(x, z)) return false;
+    if (this.quest.open && Math.abs(x + 0.5 - HATCH.x) < 2 && Math.abs(z + 0.5 - HATCH.z) < 2) return false;
     for (let dx = 0.1; dx < 1; dx += 0.2) for (let dz = 0.1; dz < 1; dz += 0.2) {
       if (this.heightAt(x + dx, z + dz) > LAYER * 3) return false;
     }
@@ -250,7 +268,11 @@ export class Sim {
         if (this.take(c.cell, 260, 7)) { p.boom = 30; this.events.push({ e: 'boom' }); }
         break;
       }
+      case 'q':
+        questCommand(this, pid, c);
+        break;
       case 'next':
+        if (!this.quest.done) break;
         if (this.spicy.length) break;
         this.tier++;
         this.newPile();
@@ -278,6 +300,8 @@ export class Sim {
   // ---- 時間を進める ----
   tick(dt) {
     this.stats.time += dt;
+    questTick(this, dt);
+    if ((this.checkWait -= dt) <= 0) { this.checkWait = 1; this.checkCleared(); }
     for (const p of Object.values(this.players)) {
       p.wait -= dt;
       if (p.boom > 0) p.boom -= dt;
@@ -400,7 +424,7 @@ export class Sim {
   serialize(withPile = true) {
     return {
       money: this.money, tier: this.tier, tech: this.tech, stats: this.stats, nextId: this.nextId,
-      h: withPile ? this.h : undefined, spicy: this.spicy, mv: this.machineVersion,
+      h: withPile ? this.h : undefined, spicy: this.spicy, mv: this.machineVersion, quest: this.quest, pileStart: this.pileStart,
       machines: [...this.machines.values()],
     };
   }
@@ -411,6 +435,8 @@ export class Sim {
     this.tech = { ...d.tech };
     this.stats = { ...d.stats };
     this.nextId = d.nextId;
+    this.quest = { ...newQuest(), ...d.quest };
+    this.pileStart = d.pileStart ?? 117000;
     this.spicy = d.spicy.map(s => ({ ...s }));
     if (d.h) { this.h = [...d.h]; this.pileVersion++; }
     this.machines = new Map(d.machines.map(m => [key(m.x, m.z), { ...m, items: m.items.map(i => ({ ...i })) }]));
