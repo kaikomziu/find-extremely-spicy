@@ -89,4 +89,44 @@ q3.h.fill(0);
 for (let i = 0; i < q3.h.length; i++) if (Math.hypot(cellX(i) + 4.5, cellZ(i) - 0.5) < 1.2) q3.h[i] = 5;
 for (let t = 0; t < 600; t++) q3.tick(0.1);
 assert(q3.stats.sold > 0, 'アームからコンベアを通って出荷される');
+// 結末のあと：注文・研究所・暴走ポテチ
+import { RANKS, rankOf, bossHp, MILK_DAMAGE } from '../js/endgame.js';
+const q4 = new Sim();
+const E = (a, more = {}) => q4.command('me', { c: 'end', a, ...more });
+E('boss');
+assert(!q4.end.boss.active, '結末の前は始められない');
+q4.quest.open = q4.quest.done = true;
+q4.tick(0.1);
+assert.equal(q4.end.orders.length, 3);
+// 注文：ばらのポテチを出荷して達成する
+Object.assign(q4.end.orders[0], { kind: 'chips', f: 0, need: 10, got: 0, reward: 500, fame: 10 });
+Object.assign(q4.player('me'), { carry: 12, value: 12 });
+q4.command('me', { c: 'sell' });
+assert.equal(q4.end.filled, 1);
+assert.equal(rankOf(q4.end.fame), 1);
+q4.tick(0.1);
+assert.equal(q4.end.orders.length, 3, '達成したら次の注文が来る');
+// 研究所：2つの材料の効果が出る
+q4.money = 1e6;
+E('research', { x: 'habanero', y: 'gold', name: 'テスト味' });
+assert.equal(q4.end.recipes[0].name, 'テスト味');
+assert(q4.hostHas('gold') && q4.hostHas('habanero'));
+E('research', { x: 'gold', y: 'habanero' });
+assert.equal(q4.end.recipes.length, 1, '同じ組み合わせは作れない');
+const bag = { k: 'chips', n: 40, v: 40 };
+q4.process({ type: 'flavor' }, bag);
+assert.equal(bag.f, 2);
+const out = q4.pack({ buf: 0, bufValue: 0 }, bag, 40, 40, 'bag', 2.5);
+assert.equal(out.f, 2, '袋にも味が引き継がれる');
+// 暴走ポテチ：牛乳を投げ切ると勝ち
+E('boss');
+assert(q4.end.boss.active);
+for (let i = 0; i < Math.ceil(bossHp(0) / MILK_DAMAGE); i++) { E('hit'); q4.tick(0.4); }
+assert(!q4.end.boss.active && q4.end.boss.level === 1, '倒すと次は強くなる');
+E('boss');
+for (let i = 0; i < 1900; i++) q4.tick(0.1);
+assert(!q4.end.boss.active && q4.end.boss.level === 1, '時間切れ');
+const q5 = new Sim(JSON.parse(JSON.stringify(q4.serialize())));
+assert.equal(q5.end.recipes[0].name, 'テスト味');
+assert.equal(RANKS.length, 5);
 console.log('OK');

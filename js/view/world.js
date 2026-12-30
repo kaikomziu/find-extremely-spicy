@@ -125,19 +125,20 @@ export function buildWorld(renderer, lowPoly) {
     cyl(scene, 0.03, 0.03, 2, steel, x, 9, z, 6);
     cyl(scene, 0.25, 0.7, 0.45, steel, x, 7.9, z);
     cyl(scene, 0.45, 0.45, 0.05, glow, x, 7.66, z).castShadow = false;
-    if ((x + z) % 24 === 0) {
+    // 光は描く手間が大きいので、スマホは真ん中の1つだけ
+    if ((x + z) % 24 === 0 && (!lowPoly || (x === 0 && z === 0))) {
       const l = new THREE.PointLight(0xffd9a0, 30, 22, 1.8);
       l.position.set(x, 7.3, z);
       scene.add(l);
     }
   }
 
-  scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a2a18, 0.7));
+  scene.add(new THREE.HemisphereLight(0xdfe8ff, 0x3a2a18, lowPoly ? 1.1 : 0.7));
   const sun = new THREE.DirectionalLight(0xfff0d8, 1.8);
   sun.position.set(9, 18, 7);
   if (!lowPoly) {
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(1024, 1024);
     Object.assign(sun.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22, far: 50 });
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.03;

@@ -8,6 +8,9 @@ import { PileView } from './view/pileview.js';
 import { MachineView, buildModel } from './view/machines.js';
 import { makeHands, Others } from './view/actors.js';
 import { buildUnder } from './view/under.js';
+import { buildBoss } from './view/bossview.js';
+import { office, resetOffice } from './endui.js';
+import { TANKS, MILK_MAX } from './endgame.js';
 import { UNDER_Y, HATCH, EXIT, walkable, objective, memoText, spots, dropCore } from './quest.js';
 import { $, toast, hud, buildBar, techTree, resetTree, collection, foundCard, yen } from './ui.js';
 import { hostRoom, joinRoom } from './net.js';
@@ -24,19 +27,27 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.92;
 renderer.shadowMap.enabled = !touch;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;        // 影は3コマに1回だけ描き直す
 
 const world = buildWorld(renderer, touch);
 const scene = world.scene;
+// 地上の物をまとめて、地下にいる間は丸ごと描かない（太陽と空の光は残す）
+const surface = new THREE.Group();
+for (const o of [...scene.children]) if (!o.isDirectionalLight && !o.isHemisphereLight) surface.add(o);
+scene.add(surface);
 const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 90);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 const hands = makeHands(camera);
 const handRoot = camera.children[0];
-const pileView = new PileView(scene, touch);
-const machineView = new MachineView(scene);
+const pileView = new PileView(surface, touch);
+const machineView = new MachineView(surface);
 const others = new Others(scene);
-const under = buildUnder(scene, touch);
+const under = buildUnder(scene, touch, surface);
 camera.add(under.held);
+const bossView = buildBoss(surface);
+// 棚の飾りと研究所の味、どちらかにあれば効果が出る
+const fxOn = id => has(id) || sim.recipeFx().includes(id);
 under.held.position.set(0, -0.22, -0.55);
 
 const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.09, 4), new THREE.MeshBasicMaterial({ color: 0xd14bff, depthTest: false }));
@@ -73,6 +84,7 @@ let ghost = null;
 let aim = { pile: null, tile: null, spicy: null, shelf: false, spot: null };
 let holding = false;
 let below = false;            // 地下にいるか
+let milk = 0, safe = 0;       // 持っている牛乳と、ぶつかられない時間
 let lastTile = null;
 let shake = 0, pillarTimer = 8, pillarLeft = 0, xrayLeft = 0;
 const sent = { pos: 0, state: 0, pileVersion: -1, queue: [] };
@@ -102,6 +114,7 @@ function loadFactory() {
   try {
     const loaded = new Sim(JSON.parse(text));
     loaded.quest.holder = null;           // 脱出の途中で閉じたら、始祖は台座に戻る
+    loaded.end.boss.active = false;
     return loaded;
   }
   catch (e) { console.warn('保存データを読めませんでした', e); return new Sim(); }
@@ -110,7 +123,7 @@ addEventListener('pagehide', saveFactory);
 document.addEventListener('visibilitychange', saveFactory);
 
 // ---- 画面 ----
-const panels = ['tech', 'shelf', 'menu', 'found', 'memo', 'ending'];
+const panels = ['tech', 'shelf', 'menu', 'found', 'memo', 'ending', 'office'];
 const panelOpen = () => panels.some(id => !$(id).hidden);
 function openPanel(id) {
   closePanels();
@@ -120,6 +133,7 @@ function openPanel(id) {
   if (document.pointerLockElement) document.exitPointerLock();
   if (id === 'tech') { resetTree(); techTree(sim, buyTech); }
   if (id === 'shelf') collection(sendFx);
+  if (id === 'office') { resetOffice(); drawOffice(); }
   if (id === 'menu') {
     $('roomRow').hidden = !net;
     if (net) $('roomCode').textContent = `部屋 ${net.code}（招待リンクをコピー）`;
@@ -127,6 +141,10 @@ function openPanel(id) {
 }
 function closePanels() { for (const id of panels) $(id).hidden = true; }
 const buyTech = id => cmd({ c: 'buy', id });
+const drawOffice = () => office(sim, Object.keys(save.count), c => cmd({ c: 'end', ...c }), () => {
+  cmd({ c: 'end', a: 'boss' });
+  closePanels();
+});
 
 // 建築バーは中身が変わったときだけ作り直す（毎回作り直すとタップが効かなくなる）
 function refreshBar() {
@@ -212,6 +230,10 @@ function onEvent(e) {
   else if (e.e === 'qs') questSound(e.kind);
   else if (e.e === 'hatch') { toast('🕳 山の底から、古い鉄の扉が現れた…！'); sfx.boom(); shake = 0.3; }
   else if (e.e === 'ending') ending();
+  else if (e.e === 'order') { sfx.coin(); toast(`📦 ${e.client}の注文を達成！ +${yen(e.reward)}・評判 +${e.fame}`); }
+  else if (e.e === 'rank') { sfx.found(); toast(`⭐ 工場の評判が「${e.name}」になった！`); }
+  else if (e.e === 'recipe') { sfx.skill(); toast(`🧪 新しい味「${e.name}」が完成した！`); }
+  else if (e.e === 'boss') bossEvent(e);
 }
 
 function found(type, by) {
@@ -232,6 +254,48 @@ function found(type, by) {
   if (by === null) { toast(`📡 スキャナーが ${type.name} を回収した！`); return; }
   openPanel('found');
   foundCard(type, auto ? '（棚に飾ったので効果発動中）' : has(type.id) ? '（効果発動中）' : '（棚に飾ると発動）');
+}
+
+// ---- 暴走ポテチ ----
+function bossEvent(e) {
+  if (e.kind === 'start') { milk = 0; safe = 3; shake = 0.5; sfx.boom(); toast('👹 始祖が目を覚ました！ 牛乳タンクで牛乳を持とう'); }
+  else if (e.kind === 'lose') { milk = 0; toast('時間切れ…始祖は眠りに戻った'); }
+  else { milk = 0; sfx.found(); shake = 0.6; toast(`🏆 暴走ポテチ Lv${e.level} を鎮めた！ +${yen(e.reward)}`); }
+}
+const nearTank = () => sim.end.boss.active && !below && TANKS.some(t => Math.hypot(pos.x - t.x, pos.z - t.z) < 2.2);
+function fillMilk() {
+  if (milk === MILK_MAX) return;
+  milk = MILK_MAX;
+  sfx.coin();
+}
+function throwMilk() {
+  const ray = raycaster.ray;
+  const center = new THREE.Vector3(sim.end.boss.x, 2, sim.end.boss.z);
+  const hit = ray.distanceToPoint(center) < 1.7 && center.distanceTo(ray.origin) < 15;
+  milk--;
+  hands.swing();
+  bossView.throwMilk(camera.position, hit ? center : ray.at(10, new THREE.Vector3()));
+  // 当たりは届くころに知らせる
+  if (hit) setTimeout(() => cmd({ c: 'end', a: 'hit' }), 350);
+}
+// ぶつかられたら吹き飛ばされて牛乳を落とす
+function bossContact(dt) {
+  safe -= dt;
+  const b = sim.end.boss;
+  if (!b.active || below || safe > 0) return;
+  const dx = pos.x - b.x, dz = pos.z - b.z, d = Math.hypot(dx, dz);
+  if (d > 1.9) return;
+  safe = 2.5;
+  milk = 0;
+  shake = 0.5;
+  const limit = ROOM - 0.6;
+  pos.x = Math.max(-limit, Math.min(limit, pos.x + (dx / (d || 1)) * 4));
+  pos.z = Math.max(-limit, Math.min(limit, pos.z + (dz / (d || 1)) * 4));
+  sfx.boom();
+  $('burn').classList.remove('on');
+  void $('burn').offsetWidth;
+  $('burn').classList.add('on');
+  toast('🔥 吹き飛ばされた！ 牛乳を落とした');
 }
 
 // ---- 地下 ----
@@ -316,6 +380,10 @@ function nearShipper() {
 // 左クリック（掴むボタン）を押している間
 function act(first) {
   if (below) { if (first && aim.spot) interact(aim.spot); return; }
+  if (sim.end.boss.active) {
+    if (first && nearTank() && milk < MILK_MAX) return fillMilk();
+    if (milk > 0 && !build) { if (first) throwMilk(); return; }
+  }
   if (build) return placeAim(first);
   if (aim.spicy) { if (first) cmd({ c: 'pick', id: aim.spicy.id }); return; }
   if (aim.shelf) { if (first) openPanel('shelf'); return; }
@@ -355,17 +423,18 @@ function removeAim() {
 
 function use() {
   if (below) { if (aim.spot) interact(aim.spot); return; }
-  if (nearHatch()) goBelow(true);
+  if (nearTank()) fillMilk();
+  else if (nearHatch()) goBelow(true);
   else if (aim.shelf) openPanel('shelf');
   else if (nearShipper()) cmd({ c: 'sell' });
   else if (aim.spicy) cmd({ c: 'pick', id: aim.spicy.id });
 }
 
 function boom() {
-  if (!below && has('jolokia') && aim.pile) cmd({ c: 'boom', cell: aim.pile.cell });
+  if (!below && fxOn('jolokia') && aim.pile) cmd({ c: 'boom', cell: aim.pile.cell });
 }
 function xray() {
-  if (has('wasabi')) { xrayLeft = 4; sfx.skill(); }
+  if (fxOn('wasabi')) { xrayLeft = 4; sfx.skill(); }
 }
 
 // ---- キーボード・マウス ----
@@ -379,6 +448,7 @@ addEventListener('keydown', e => {
   const k = e.code;
   if (k === 'Escape') { if (panelOpen()) closePanels(); else if (build) setBuild(null); else openPanel('menu'); return; }
   if (k === 'KeyT') { if ($('tech').hidden) openPanel('tech'); else closePanels(); return; }
+  if (k === 'KeyO' && sim.quest.done) { if ($('office').hidden) openPanel('office'); else closePanels(); return; }
   if (panelOpen()) return;
   keys.add(k);
   if (k === 'KeyB') toggleBuild();
@@ -462,6 +532,7 @@ holdButton.addEventListener('pointercancel', () => { holding = false; });
 $('useBtn').onclick = use;
 $('buildBtn').onclick = toggleBuild;
 $('techBtn').onclick = () => openPanel('tech');
+$('officeBtn').onclick = () => openPanel('office');
 $('menuBtn').onclick = () => openPanel('menu');
 $('rotBtn').onclick = () => { buildDir = (buildDir + 1) % 4; };
 $('delBtn').onclick = removeAim;
@@ -549,15 +620,33 @@ async function connect(asHost, fresh) {
   connecting = false;
 }
 
-// スマホは全画面にする。ブラウザの決まりで、画面を触った直後にしか切り替えられない
-function goFullscreen() {
+// 全画面。ブラウザの決まりで、画面を触った直後にしか切り替えられない
+const isFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+const isPhone = touch || navigator.maxTouchPoints > 0;
+async function goFullscreen(tell = false) {
+  if (isFullscreen()) return;
   const el = document.documentElement;
-  if (!touch || document.fullscreenElement || document.webkitFullscreenElement) return;
   const request = el.requestFullscreen ?? el.webkitRequestFullscreen;
-  request?.call(el)?.catch?.(e => console.warn('全画面にできませんでした', e));
+  const fail = why => {
+    console.warn('全画面にできませんでした', why);
+    if (!tell) return;
+    const text = `全画面にできません（${why}）。ブラウザのメニューの「ホーム画面に追加」から開くと全画面になります`;
+    if (playing) toast(text);
+    else $('netMsg').textContent = text;
+  };
+  if (!request) return fail('このブラウザは非対応');
+  try { await request.call(el, { navigationUI: 'hide' }); }
+  catch (e) { fail(e.message || e.name); }
 }
-// 戻る操作などで全画面が解けたら、次に触ったときに戻す
-addEventListener('pointerup', e => { if (playing && e.pointerType === 'touch') goFullscreen(); });
+function toggleFullscreen() {
+  if (isFullscreen()) (document.exitFullscreen ?? document.webkitExitFullscreen).call(document);
+  else goFullscreen(true);
+}
+$('fsBtn').onclick = $('fsTitle').onclick = toggleFullscreen;
+// 解けたら、次に触ったときに戻す
+addEventListener('pointerup', e => {
+  if (playing && e.pointerType === 'touch' && !e.target.closest?.('.fsButton')) goFullscreen();
+});
 
 function start(fresh) {
   sim = fresh ? new Sim() : loadFactory();
@@ -565,14 +654,15 @@ function start(fresh) {
   enter();
 }
 function startButton(fresh) {
+  if (isPhone) goFullscreen();
   if (fresh && hasSave() && !confirm('いまの工場を消して、最初から始めますか？（コレクションは残ります）')) return;
-  goFullscreen();
+  if (isPhone) goFullscreen();
   if ($('multi').checked) connect(true, fresh);
   else start(fresh);
 }
 $('cont').onclick = () => startButton(false);
 $('new').onclick = () => startButton(true);
-$('join').onclick = () => { goFullscreen(); connect(false); };
+$('join').onclick = () => { if (isPhone) goFullscreen(); connect(false); };
 $('multi').onchange = () => {
   const on = $('multi').checked;
   $('multiBox').hidden = !on;
@@ -631,7 +721,7 @@ function move(dt) {
   const len = Math.hypot(f, r);
   if (len < 0.1) return false;
   if (len > 1) { f /= len; r /= len; }
-  let speed = sim.walkSpeed(save.slots) * (keys.has('ShiftLeft') ? 1.35 : 1);
+  let speed = sim.walkSpeed([...save.slots, ...sim.recipeFx()]) * (keys.has('ShiftLeft') ? 1.35 : 1);
   if (below) speed = Math.min(speed, 4.5);
   if (sim.heightAt(pos.x, pos.z) > 0.3) speed *= 0.6;           // 山の上は歩きにくい
   const dx = (-Math.sin(yaw) * f + Math.cos(yaw) * r) * speed * dt;
@@ -669,9 +759,9 @@ function sensor() {
   const range = 3 + sim.lv('sense') * 1.5;
   const temp = best ? Math.max(0, 1 - dist / range) : 0;
   const text = !best ? '🎉 この山の激辛は全部見つけた' : temp > 0.75 ? '🔥🔥 激アツ！！' : temp > 0.55 ? '🔥 熱い！' : temp > 0.35 ? 'あったかい' : temp > 0.1 ? 'ぬるい' : '反応なし…';
-  $('sensorText').textContent = text + (best && has('aotou') ? `　${dist.toFixed(1)} m` : '');
+  $('sensorText').textContent = text + (best && fxOn('aotou') ? `　${dist.toFixed(1)} m` : '');
   $('sensorBar').style.width = `${temp * 100}%`;
-  if (best && has('mala')) {
+  if (best && fxOn('mala')) {
     arrow.position.copy(camera.position).add(new THREE.Vector3(0, 0.17, -0.6).applyQuaternion(camera.quaternion));
     arrow.lookAt(arrow.position.clone().add(best.sub(camera.position)));
     arrow.visible = true;
@@ -688,6 +778,8 @@ function armTrouble() {
 function prompt() {
   let text = '';
   if (below) text = aim.spot ? `${touch ? '掴む' : 'クリック'}：${aim.spot.text}` : '';
+  else if (nearTank() && milk < MILK_MAX) text = `${touch ? '使う' : 'E'}：牛乳を持つ`;
+  else if (sim.end.boss.active && milk > 0) text = `${touch ? '掴む' : 'クリック'}：牛乳を投げる（残り ${milk}）`;
   else if (nearHatch()) text = `${touch ? '使う' : 'E'}：地下へ降りる`;
   else if (build) text = `${MACHINES[build].name} ${yen(MACHINES[build].cost)}${touch ? '' : '　クリック：建てる　R：回転　X：撤去　B：やめる'}`;
   else if (aim.spicy) text = `${touch ? '掴む' : 'クリック'}：${byId(aim.spicy.type).name}を拾う！`;
@@ -698,10 +790,29 @@ function prompt() {
 }
 
 // ---- 描画 ----
+// 重いときは解像度を下げ、軽くなったら戻す
+const maxRatio = Math.min(devicePixelRatio, touch ? 1.3 : 1.75);
+let ratio = maxRatio, frames = 0, spent = 0, frameCount = 0;
+function autoResolution(raw) {
+  if (raw > 0.25) return;                     // 裏に回っていたコマは数えない
+  frames++;
+  spent += raw;
+  if (spent < 2) return;
+  const fps = frames / spent;
+  frames = spent = 0;
+  const next = fps < 40 ? Math.max(0.7, ratio - 0.15) : fps > 56 ? Math.min(maxRatio, ratio + 0.1) : ratio;
+  if (next === ratio) return;
+  ratio = next;
+  renderer.setPixelRatio(ratio);
+  resize();
+}
+
 const clock = new THREE.Clock();
 let time = 0, hudTimer = 0;
 renderer.setAnimationLoop(() => {
-  const dt = Math.min(0.05, clock.getDelta());
+  const raw = clock.getDelta();
+  const dt = Math.min(0.05, raw);
+  autoResolution(raw);
   time += dt;
   let moving = false;
   if (playing) {
@@ -729,6 +840,8 @@ renderer.setAnimationLoop(() => {
   machineView.update(sim, time, dt);
   world.updateShelf(save.slots, save.stand, time);
   under.update(sim, time);
+  bossView.update(sim, time, dt);
+  if (playing) bossContact(dt);
   under.held.visible = playing && sim.quest.holder === myId;
   under.held.rotation.set(1, time, 0);
   if (playing && sim.quest.holder && below) shake = Math.max(shake, 0.035);
@@ -750,7 +863,7 @@ renderer.setAnimationLoop(() => {
         ghost.userData.ghost.color.set(ok ? 0x55ff88 : 0xff4433);
       }
     }
-    if (has('reaper') && sim.spicy.length && (pillarTimer -= dt) <= 0) {
+    if (fxOn('reaper') && sim.spicy.length && (pillarTimer -= dt) <= 0) {
       pillarTimer = 14;
       pillarLeft = 1.2;
       const s = sim.spicy[Math.floor(Math.random() * sim.spicy.length)];
@@ -759,16 +872,26 @@ renderer.setAnimationLoop(() => {
     if ((hudTimer -= dt) <= 0) {
       hudTimer = 0.15;
       hud(sim, me());
-      $('xrayBtn').hidden = !has('wasabi');
-      $('boomBtn').hidden = !has('jolokia');
-      $('quest').hidden = !sim.quest.open || sim.quest.done;
-      $('quest').textContent = objective(sim.quest);
+      $('xrayBtn').hidden = !fxOn('wasabi');
+      $('boomBtn').hidden = !fxOn('jolokia');
+      const boss = sim.end.boss;
+      $('quest').hidden = !sim.quest.open || (sim.quest.done && !boss.active);
+      $('quest').textContent = boss.active
+        ? `👹 暴走ポテチ Lv${boss.level + 1}　体力 ${Math.ceil(boss.hp)}/${boss.max}　残り ${Math.ceil(boss.time)}秒　🥛${milk}`
+        : objective(sim.quest);
+      $('officeBtn').hidden = !sim.quest.done;
+      if (!$('office').hidden) drawOffice();
       if (below) { $('sensor').hidden = $('buildBtn').hidden = $('next').hidden = true; }
       if (!$('tech').hidden) techTree(sim, buyTech);
       if (build) refreshBar();
     }
   }
   pillar.visible = playing && (pillarLeft -= dt) > 0;
+  surface.visible = !below;
+  under.root.visible = below;
+  if (below) pillar.visible = arrow.visible = false;
+  else pileView.cull(camera.position);
+  renderer.shadowMap.needsUpdate = !below && frameCount++ % 3 === 0;
   renderer.render(scene, camera);
 });
 
@@ -789,6 +912,6 @@ if (invited) {
 if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
   window.__game = {
     get sim() { return sim; }, get roster() { return roster; }, get net() { return net; }, pos, TECH, cmd, cellAt,
-    look(y, p) { yaw = y; pitch = p; }, setBuild, openPanel, closePanels, goBelow, interact, use, get aim() { return aim; },
+    look(y, p) { yaw = y; pitch = p; }, renderer, setBuild, openPanel, closePanels, goBelow, interact, use, get aim() { return aim; },
   };
 }

@@ -1,6 +1,7 @@
 // ゲームの中身（描画なし）。一人のときもマルチのホストも、これを進めるだけ
 import { SPICY, TECH, MACHINES } from './data.js';
 import { newQuest, questCommand, questTick, HATCH } from './quest.js';
+import { newEnd, endCommand, endTick, onShip, activeRecipe, rankMul } from './endgame.js';
 
 export const GRID = 56, CELL = 0.28, LAYER = 0.09, CHIPS = 3;  // CHIPS = 1段あたりの枚数
 export const PILE_X = 0, PILE_Z = -5;
@@ -34,6 +35,7 @@ export class Sim {
     this.pileVersion = 0;
     this.machineVersion = 0;
     this.quest = newQuest();
+    this.end = newEnd();
     this.pileStart = 117000;
     this.checkWait = 0;
     this.nextId = 1;
@@ -46,14 +48,17 @@ export class Sim {
 
   lv(id) { return this.tech[id] || 0; }
   player(id) { return (this.players[id] ??= { carry: 0, value: 0, wait: 0, fx: [] }); }
-  hostHas(fx) { return this.player(this.hostId).fx.includes(fx); }
+  // 研究所で作った味を使っている間は、材料2つの効果が全員に出る
+  recipeFx() { const r = activeRecipe(this); return r ? [r.x, r.y] : []; }
+  hasFx(p, fx) { return p.fx.includes(fx) || this.recipeFx().includes(fx); }
+  hostHas(fx) { return this.hasFx(this.player(this.hostId), fx); }
 
   // ---- 能力値 ----
   grabAmount(p) {
     let n = 6 + this.lv('hand') * 4 + this.lv('tongs') * 20;
     if (this.lv('scoop')) n *= 2;
     if (this.lv('vacuum')) n *= 3;
-    return Math.round(n * (p.fx.includes('habanero') ? 1.5 : 1));
+    return Math.round(n * (this.hasFx(p, 'habanero') ? 1.5 : 1));
   }
   grabDelay() { return Math.max(0.12, 0.55 * Math.pow(0.88, this.lv('quick'))) * (this.lv('vacuum') ? 0.6 : 1); }
   reach() { return 2.6 + this.lv('tongs') * 0.7 + this.lv('scoop') * 0.4; }
@@ -65,7 +70,7 @@ export class Sim {
   walkSpeed(fx) { return 3.4 * (1 + this.lv('walk') * 0.08) * (fx.includes('sansho') ? 1.25 : 1); }
   priceMul() {
     return (1 + this.lv('price') * 0.1) * (1 + this.lv('brand') * 0.25) * (1 + this.lv('export') * 0.5)
-      * Math.pow(1.6, this.tier) * (this.hostHas('gold') ? 1.25 : 1);
+      * Math.pow(1.6, this.tier) * (this.hostHas('gold') ? 1.25 : 1) * rankMul(this.end.fame);
   }
   beltSpeed() { return (0.8 + this.lv('motor') * 0.3) * (this.hostHas('bluefire') ? 1.2 : 1); }
   armRange(type) { return (type === 'excavator' ? 4.5 : 1.9) + this.lv('armreach') * 0.6; }
@@ -217,6 +222,7 @@ export class Sim {
         if (!p.carry) break;
         const money = Math.round(p.value * this.priceMul());
         this.earn(money, p.carry);
+        onShip(this, { k: 'chips', n: p.carry });
         this.events.push({ e: 'sell', to: pid, money });
         p.carry = p.value = 0;
         break;
@@ -264,10 +270,13 @@ export class Sim {
         break;
       }
       case 'boom': {
-        if (!p.fx.includes('jolokia') || p.boom > 0 || !int(c.cell)) break;
+        if (!this.hasFx(p, 'jolokia') || p.boom > 0 || !int(c.cell)) break;
         if (this.take(c.cell, 260, 7)) { p.boom = 30; this.events.push({ e: 'boom' }); }
         break;
       }
+      case 'end':
+        endCommand(this, pid, c);
+        break;
       case 'q':
         questCommand(this, pid, c);
         break;
@@ -301,6 +310,7 @@ export class Sim {
   tick(dt) {
     this.stats.time += dt;
     questTick(this, dt);
+    endTick(this, dt);
     if ((this.checkWait -= dt) <= 0) { this.checkWait = 1; this.checkCleared(); }
     for (const p of Object.values(this.players)) {
       p.wait -= dt;
@@ -369,7 +379,10 @@ export class Sim {
         if (item.k === 'spicy') {
           this.hideSpicy(item.type);
           this.events.push({ e: 'lost', type: item.type });
-        } else this.earn(Math.round(item.v * this.priceMul()), item.n);
+        } else {
+          this.earn(Math.round(item.v * this.priceMul()), item.n);
+          onShip(this, item);
+        }
         return true;
       case 'arm':
       case 'excavator':
@@ -414,8 +427,9 @@ export class Sim {
   process(m, it) {
     if (it.k === 'spicy') return it;
     if (m.type === 'flavor' && it.k === 'chips' && !it.f) {
-      it.v *= 1.6;
-      it.f = 1;
+      const recipe = activeRecipe(this);
+      it.v *= recipe ? recipe.mul : 1.6;
+      it.f = recipe ? 2 : 1;          // 1=味付き、2=自家製の味
       return it;
     }
     if (m.type === 'bagger' && it.k === 'chips') return this.pack(m, it, it.n, 40, 'bag', 2.5 * (1 + this.lv('bagval') * 0.2));
@@ -427,10 +441,14 @@ export class Sim {
     m.buf += add;
     m.bufValue += it.v;
     m.bufChips = (m.bufChips || 0) + it.n;
+    if (it.f) m.bufF = (m.bufF || 0) + it.n;
+    if (it.f === 2) m.bufC = (m.bufC || 0) + it.n;
     if (m.buf < need) return null;
+    // ほとんどが味付きのときだけ、袋や箱も味付きになる
+    const f = (m.bufC || 0) >= m.bufChips * 0.9 ? 2 : (m.bufF || 0) >= m.bufChips * 0.9 ? 1 : 0;
     // 出口が詰まっていてもいいように、品物そのものを箱や袋に置きかえる
-    Object.assign(it, { k: kind, v: m.bufValue * mul, n: m.bufChips });
-    m.buf = m.bufValue = m.bufChips = 0;
+    Object.assign(it, { k: kind, v: m.bufValue * mul, n: m.bufChips, f });
+    m.buf = m.bufValue = m.bufChips = m.bufF = m.bufC = 0;
     return it;
   }
 
@@ -438,7 +456,7 @@ export class Sim {
   serialize(withPile = true) {
     return {
       money: this.money, tier: this.tier, tech: this.tech, stats: this.stats, nextId: this.nextId,
-      h: withPile ? this.h : undefined, spicy: this.spicy, mv: this.machineVersion, quest: this.quest, pileStart: this.pileStart,
+      h: withPile ? this.h : undefined, spicy: this.spicy, mv: this.machineVersion, quest: this.quest, end: this.end, pileStart: this.pileStart,
       machines: [...this.machines.values()],
     };
   }
@@ -450,6 +468,7 @@ export class Sim {
     this.stats = { ...d.stats };
     this.nextId = d.nextId;
     this.quest = { ...newQuest(), ...d.quest };
+    this.end = { ...newEnd(), ...d.end };
     this.pileStart = d.pileStart ?? 117000;
     this.spicy = d.spicy.map(s => ({ ...s }));
     if (d.h) { this.h = [...d.h]; this.pileVersion++; }

@@ -7,6 +7,7 @@
 <link rel="icon" href="data:,">
 <!-- iPhone はホーム画面に追加すると全画面になる -->
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -28,6 +29,7 @@
     <button id="new" class="big">🏭 はじめから</button>
   </div>
   <label class="check"><input type="checkbox" id="multi"> 👥 みんなで工場を動かす（6人まで）</label>
+  <button id="fsTitle" class="fsButton sub">⛶ 全画面にする</button>
   <div id="multiBox" hidden>
     <input id="name" maxlength="10" placeholder="なまえ" autocomplete="off">
     <div class="row">
@@ -57,7 +59,7 @@
   <div id="topRight">
     <button id="techBtn">🌳 技術<kbd>T</kbd></button>
     <button id="buildBtn" hidden>🔧 建築<kbd>B</kbd></button>
-    <button id="menuBtn">☰</button>
+    <button id="officeBtn" hidden>🏢 事務所</button><button id="fsBtn" class="fsButton" aria-label="全画面">⛶</button><button id="menuBtn">☰</button>
   </div>
   <div id="cross"></div>
   <div id="prompt"></div>
@@ -105,6 +107,12 @@
 </section>
 
 <!-- 発見 -->
+<section id="office" class="panel" hidden>
+  <header><h2>🏢 事務所</h2><button data-close>✕ 閉じる</button></header>
+  <div id="officeTabs" class="tabs"></div>
+  <div id="officeBody" class="scroll"></div>
+</section>
+
 <section id="memo" class="screen card-panel" hidden>
   <div class="card"><h2 id="memoTitle"></h2><p id="memoText"></p><button data-close>閉じる</button></div>
 </section>

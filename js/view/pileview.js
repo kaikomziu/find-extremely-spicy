@@ -6,6 +6,8 @@ import { GRID, LAYER, cellX, cellZ, cellAt } from '../sim.js';
 import { canvasTex } from './world.js';
 
 const dummy = new THREE.Object3D();
+const color = new THREE.Color();
+const CHUNK = 8;
 // マスと段ごとに決まった乱数（掘っても残りのチップが動かないように）
 const hash = (a, b, c) => {
   let t = Math.imul(a * 374761393 + b * 668265263 + c * 2246822519, 1274126177);
@@ -17,17 +19,22 @@ export class PileView {
     this.K = lowPoly ? 5 : 8;
     const geo = chipGeometry(1.3, 0.2, lowPoly ? 8 : 11, 2);
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.62 });
-    this.mesh = new THREE.InstancedMesh(geo, mat, GRID * GRID * this.K);
-    this.mesh.frustumCulled = false;
-    this.mesh.castShadow = this.mesh.receiveShadow = !lowPoly;
-    const color = new THREE.Color();
-    dummy.scale.setScalar(0); dummy.updateMatrix(); dummy.scale.setScalar(1);
-    for (let i = 0; i < this.mesh.count; i++) {
-      color.setHSL(0.09 + Math.random() * 0.035, 0.8 + Math.random() * 0.2, 0.4 + Math.random() * 0.17);
-      this.mesh.setColorAt(i, color);
-      this.mesh.setMatrixAt(i, dummy.matrix);
+    // 区画ごとに分ける。視界の外の区画は描かれず、遠い区画は表面の段だけ描く
+    this.chunks = [];
+    for (let cz = 0; cz < GRID; cz += CHUNK) for (let cx = 0; cx < GRID; cx += CHUNK) {
+      const cells = [];
+      for (let z = cz; z < Math.min(GRID, cz + CHUNK); z++) for (let x = cx; x < Math.min(GRID, cx + CHUNK); x++) cells.push(z * GRID + x);
+      const mesh = new THREE.InstancedMesh(geo, mat, cells.length * this.K);
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cells.length * this.K * 3), 3);
+      mesh.castShadow = mesh.receiveShadow = !lowPoly;
+      const first = cells[0], end = cells[cells.length - 1];
+      const center = new THREE.Vector3((cellX(first) + cellX(end)) / 2, 1.5, (cellZ(first) + cellZ(end)) / 2);
+      mesh.boundingSphere = new THREE.Sphere(center, 3.6);
+      mesh.visible = false;
+      scene.add(mesh);
+      this.chunks.push({ cells, mesh, center, upto: [] });
     }
-    scene.add(this.mesh);
+    this.chunkOf = i => Math.floor(Math.floor(i / GRID) / CHUNK) * Math.ceil(GRID / CHUNK) + Math.floor((i % GRID) / CHUNK);
 
     const coreTex = canvasTex(256, (g, s) => {
       g.fillStyle = '#a97a22'; g.fillRect(0, 0, s, s);
@@ -70,25 +77,42 @@ export class PileView {
     }
   }
 
-  drawCell(i) {
-    const height = this.h[i];
-    let low = height;
-    for (const j of [i - 1, i + 1, i - GRID, i + GRID]) if (this.h[j] !== undefined) low = Math.min(low, this.h[j]);
-    const cx = cellX(i), cz = cellZ(i);
+  // 区画を作り直す。見えるチップだけを、表面の段から順に詰めて並べる
+  drawChunk(chunk) {
+    const { mesh, cells, upto } = chunk;
+    const low = cells.map(i => {
+      let n = this.h[i];
+      for (const j of [i - 1, i + 1, i - GRID, i + GRID]) if (this.h[j] !== undefined) n = Math.min(n, this.h[j]);
+      return n;
+    });
+    let count = 0;
     for (let k = 0; k < this.K; k++) {
-      const layer = height - 1 - k;
-      if (layer >= 0 && layer >= low - 2) {
-        dummy.position.set(cx + (hash(i, layer, 1) - 0.5) * 0.2, layer * LAYER + 0.04, cz + (hash(i, layer, 2) - 0.5) * 0.2);
+      cells.forEach((i, c) => {
+        const layer = this.h[i] - 1 - k;
+        if (layer < 0 || layer < low[c] - 2) return;
+        dummy.position.set(cellX(i) + (hash(i, layer, 1) - 0.5) * 0.2, layer * LAYER + 0.04, cellZ(i) + (hash(i, layer, 2) - 0.5) * 0.2);
         dummy.rotation.set((hash(i, layer, 3) - 0.5) * 1.1, hash(i, layer, 4) * 6.28, (hash(i, layer, 5) - 0.5) * 1.1);
         dummy.scale.setScalar(0.85 + hash(i, layer, 6) * 0.35);
-      } else {
-        dummy.position.set(cx, -1, cz);
-        dummy.scale.setScalar(0);
-      }
-      dummy.updateMatrix();
-      this.mesh.setMatrixAt(i * this.K + k, dummy.matrix);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(count, dummy.matrix);
+        color.setHSL(0.09 + hash(i, layer, 7) * 0.035, 0.8 + hash(i, layer, 8) * 0.2, 0.4 + hash(i, layer, 9) * 0.17);
+        mesh.setColorAt(count++, color);
+      });
+      upto[k] = count;
     }
-    this.core.geometry.attributes.position.setY(i, height > 1 ? (height - 1.5) * LAYER : -0.2);
+    mesh.count = count;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.instanceColor.needsUpdate = true;
+  }
+
+  // 遠い区画は上の段だけにする。空の区画は描かない
+  cull(eye) {
+    for (const { mesh, center, upto } of this.chunks) {
+      const d = Math.hypot(center.x - eye.x, center.z - eye.z);
+      const layers = d > 20 ? 2 : d > 11 ? 3 : this.K;
+      mesh.count = upto[layers - 1] ?? 0;
+      mesh.visible = mesh.count > 0;
+    }
   }
 
   sync(sim) {
@@ -102,11 +126,12 @@ export class PileView {
       if (!d && this.last[i] >= 0) continue;
       if (d > 0 && bursts > 0) { bursts--; this.burst(cellX(i), this.last[i] * LAYER, cellZ(i), Math.min(5, d + 1)); }
       this.last[i] = sim.h[i];
-      for (const j of [i, i - 1, i + 1, i - GRID, i + GRID]) if (j >= 0 && j < sim.h.length) dirty.add(j);
+      this.core.geometry.attributes.position.setY(i, sim.h[i] > 1 ? (sim.h[i] - 1.5) * LAYER : -0.2);
+      // となりのマスは、側面の見え方が変わる
+      for (const j of [i, i - 1, i + 1, i - GRID, i + GRID]) if (j >= 0 && j < sim.h.length) dirty.add(this.chunkOf(j));
     }
     if (!dirty.size) return;
-    for (const i of dirty) this.drawCell(i);
-    this.mesh.instanceMatrix.needsUpdate = true;
+    for (const c of dirty) this.drawChunk(this.chunks[c]);
     this.core.geometry.attributes.position.needsUpdate = true;
     this.core.geometry.computeVertexNormals();
   }
@@ -156,6 +181,7 @@ export class PileView {
       this.bitMesh.setMatrixAt(i, dummy.matrix);
     });
     this.bitMesh.instanceMatrix.needsUpdate = true;
+    this.bitMesh.visible = this.bits.some(b => b.life > 0);
   }
 
   // 視線が最初に山へ当たる場所

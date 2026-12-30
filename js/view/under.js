@@ -1,15 +1,15 @@
 // 地下の旧工場と、地上の床の扉の見た目
 import * as THREE from 'three';
-import { spicyChip, chipGeometry } from '../chips.js';
+import { spicyChip } from '../chips.js';
 import { byId } from '../data.js';
 import { UNDER_Y, HATCH, FUSES, FUSEBOX, VALVES, STATUES, LEVERS, CORE, EXIT, MEMOS, doorOpen } from '../quest.js';
 import { std, box, cyl, label, canvasTex } from './world.js';
 
-export function buildUnder(scene, lowPoly) {
+export function buildUnder(scene, lowPoly, surface) {
   // ---- 地上の扉 ----
   const hatch = new THREE.Group();
   hatch.position.set(HATCH.x, 0, HATCH.z);
-  scene.add(hatch);
+  surface.add(hatch);
   const iron = std(0x4a4038, { metalness: 0.8, roughness: 0.5 });
   box(hatch, 2.8, 0.12, 2.8, iron, 0, 0.06, 0);
   for (const x of [-0.68, 0.68]) box(hatch, 1.25, 0.08, 2.5, std(0x6b1c10, { metalness: 0.6 }), x, 0.15, 0);
@@ -24,6 +24,7 @@ export function buildUnder(scene, lowPoly) {
 
   // ---- 地下 ----
   const root = new THREE.Group();
+  root.visible = false;
   root.position.y = UNDER_Y;
   scene.add(root);
   const brickTex = canvasTex(256, (g, s) => {
@@ -205,7 +206,7 @@ export function buildUnder(scene, lowPoly) {
   const trophy = spicyChip(coreType, 0.55);
   trophy.position.y = 1.5;
   monument.add(trophy);
-  scene.add(monument);
+  surface.add(monument);
 
   function update(sim, time) {
     const q = sim.quest;
@@ -270,5 +271,5 @@ export function buildUnder(scene, lowPoly) {
   const held = spicyChip(coreType, 0.14);
   held.visible = false;
 
-  return { update, held, chipGeometry };
+  return { update, held, root };
 }
