@@ -1,0 +1,420 @@
+// ゲームの中身（描画なし）。一人のときもマルチのホストも、これを進めるだけ
+import { SPICY, TECH, MACHINES } from './data.js';
+
+export const GRID = 56, CELL = 0.28, LAYER = 0.09, CHIPS = 3;  // CHIPS = 1段あたりの枚数
+export const PILE_X = 0, PILE_Z = -5;
+export const ROOM = 20;                                        // 床は -20〜20
+export const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];        // 北・東・南・西
+const R = 26, SLOPE = 4, SPICY_PER_PILE = 5;
+const HALF = (GRID - 1) / 2;
+
+export const cellX = i => (i % GRID - HALF) * CELL + PILE_X;
+export const cellZ = i => (Math.floor(i / GRID) - HALF) * CELL + PILE_Z;
+export function cellAt(x, z) {
+  const gx = Math.round((x - PILE_X) / CELL + HALF), gz = Math.round((z - PILE_Z) / CELL + HALF);
+  return gx < 0 || gz < 0 || gx >= GRID || gz >= GRID ? -1 : gz * GRID + gx;
+}
+const key = (x, z) => `${x},${z}`;
+
+export class Sim {
+  constructor(data) {
+    this.events = [];          // 画面に知らせる出来事
+    this.players = {};         // id -> { carry, carryValue, wait, fx }
+    this.hostId = 'me';
+    this.machines = new Map();
+    this.blocked = new Uint8Array(GRID * GRID);
+    this.h = new Array(GRID * GRID).fill(0);
+    this.spicy = [];
+    this.money = 0;
+    this.tier = 0;
+    this.tech = {};
+    this.stats = { sold: 0, earned: 0, found: 0, time: 0 };
+    this.pileVersion = 0;
+    this.machineVersion = 0;
+    this.nextId = 1;
+    if (data) this.load(data);
+    else {
+      this.addMachine('shipper', 0, 9, 0).fixed = true;
+      this.newPile();
+    }
+  }
+
+  lv(id) { return this.tech[id] || 0; }
+  player(id) { return (this.players[id] ??= { carry: 0, value: 0, wait: 0, fx: [] }); }
+  hostHas(fx) { return this.player(this.hostId).fx.includes(fx); }
+
+  // ---- 能力値 ----
+  grabAmount(p) {
+    let n = 6 + this.lv('hand') * 4 + this.lv('tongs') * 20;
+    if (this.lv('scoop')) n *= 2;
+    if (this.lv('vacuum')) n *= 3;
+    return Math.round(n * (p.fx.includes('habanero') ? 1.5 : 1));
+  }
+  grabDelay() { return Math.max(0.12, 0.55 * Math.pow(0.88, this.lv('quick'))) * (this.lv('vacuum') ? 0.6 : 1); }
+  reach() { return 2.6 + this.lv('tongs') * 0.7 + this.lv('scoop') * 0.4; }
+  capacity() {
+    let n = 60 + this.lv('basket') * 80;
+    if (this.lv('cart')) n *= 3;
+    return n + this.lv('forklift') * 1500;
+  }
+  walkSpeed(fx) { return 3.4 * (1 + this.lv('walk') * 0.08) * (fx.includes('sansho') ? 1.25 : 1); }
+  priceMul() {
+    return (1 + this.lv('price') * 0.1) * (1 + this.lv('brand') * 0.25) * (1 + this.lv('export') * 0.5)
+      * Math.pow(1.6, this.tier) * (this.hostHas('gold') ? 1.25 : 1);
+  }
+  beltSpeed() { return (0.8 + this.lv('motor') * 0.3) * (this.hostHas('bluefire') ? 1.2 : 1); }
+  armRange(type) { return (type === 'excavator' ? 4.5 : 1.9) + this.lv('armreach') * 0.6; }
+  armPeriod(type) { return (type === 'excavator' ? 0.7 : 2.2) * Math.pow(0.88, this.lv('armspd')); }
+  armAmount(type) { return (type === 'excavator' ? 60 : 12) + this.lv('armload') * (type === 'excavator' ? 15 : 5); }
+
+  techCost(t) { return Math.round(t.cost * Math.pow(t.grow, this.lv(t.id))); }
+  techOpen(t) { return t.req.every(r => this.lv(r) > 0); }
+
+  // ---- 山 ----
+  newPile() {
+    const height = Math.min(60, 40 + this.tier * 6);
+    for (let i = 0; i < this.h.length; i++) {
+      const d = Math.hypot(i % GRID - HALF, Math.floor(i / GRID) - HALF) / R;
+      this.h[i] = d >= 1 || this.blocked[i] ? 0 : Math.max(1, Math.round(height * (1 - d ** 1.7) + Math.random() * 3 - 1.5));
+    }
+    this.spicy = [];
+    for (let n = 0; n < SPICY_PER_PILE; n++) this.hideSpicy(this.pickType());
+    this.pileVersion++;
+  }
+
+  pickType() {
+    const luck = 1 + this.lv('luck') * 0.5 + this.tier * 0.3;
+    const weights = SPICY.map(s => (s.rare === 'ノーマル' ? s.weight : s.weight * luck));
+    let r = Math.random() * weights.reduce((a, b) => a + b, 0);
+    return (SPICY[weights.findIndex(w => (r -= w) < 0)] ?? SPICY[0]).id;
+  }
+
+  hideSpicy(type) {
+    const cells = [];
+    for (let i = 0; i < this.h.length; i++) if (this.h[i] > 6 && !this.spicy.some(s => s.cell === i)) cells.push(i);
+    if (!cells.length) for (let i = 0; i < this.h.length; i++) if (this.h[i] > 0) cells.push(i);
+    if (!cells.length) return;
+    const cell = cells[Math.floor(Math.random() * cells.length)];
+    this.spicy.push({ id: this.nextId++, type, cell, layer: Math.floor(Math.random() * this.h[cell] * 0.6) });
+  }
+
+  chipsLeft() { return this.h.reduce((a, b) => a + b, 0) * CHIPS; }
+  floorOf(i) { const s = this.spicy.find(x => x.cell === i); return s ? s.layer + 1 : 0; }
+  exposed(s) { return this.h[s.cell] <= s.layer + 1; }
+  heightAt(x, z) { const i = cellAt(x, z); return i < 0 ? 0 : this.h[i] * LAYER; }
+
+  // cell の周り radius(マス) から units 段ぶん取り出す。実際に取れた段数を返す
+  take(cell, units, radius = 2) {
+    const gx = cell % GRID, gz = Math.floor(cell / GRID);
+    const floors = new Map(this.spicy.map(s => [s.cell, s.layer + 1]));
+    const around = [];
+    for (let dz = -radius; dz <= radius; dz++) for (let dx = -radius; dx <= radius; dx++) {
+      const x = gx + dx, z = gz + dz;
+      if (x >= 0 && z >= 0 && x < GRID && z < GRID && dx * dx + dz * dz <= radius * radius + 1) around.push(z * GRID + x);
+    }
+    const changed = [];
+    let got = 0;
+    while (got < units) {
+      let best = -1;
+      for (const i of around) {
+        if (this.h[i] <= (floors.get(i) ?? 0)) continue;
+        if (best < 0 || this.h[i] > this.h[best]) best = i;
+      }
+      if (best < 0) break;
+      this.h[best]--;
+      got++;
+      changed.push(best);
+    }
+    if (got) { this.settle(changed); this.pileVersion++; }
+    return got;
+  }
+
+  // 段差が大きい所は隣へ崩れる
+  settle(cells) {
+    const floors = new Map(this.spicy.map(s => [s.cell, s.layer + 1]));
+    const queue = [...cells];
+    for (let n = 0; n < queue.length && n < 6000; n++) {
+      const i = queue[n];
+      for (const d of [-1, 1, -GRID, GRID]) {
+        const j = i + d;
+        if (j < 0 || j >= this.h.length) continue;
+        // 高い方から低い方へ流す（両方向を調べる）
+        for (const [from, to] of [[j, i], [i, j]]) {
+          if (this.blocked[to] || this.h[from] - this.h[to] <= SLOPE || this.h[from] <= (floors.get(from) ?? 0)) continue;
+          this.h[from]--;
+          this.h[to]++;
+          queue.push(from, to);
+        }
+      }
+    }
+  }
+
+  // ---- 建物 ----
+  at(x, z) { return this.machines.get(key(x, z)); }
+
+  canPlace(type, x, z) {
+    if (x < -ROOM || z < -ROOM || x >= ROOM || z >= ROOM || this.at(x, z)) return false;
+    for (let dx = 0.1; dx < 1; dx += 0.2) for (let dz = 0.1; dz < 1; dz += 0.2) {
+      if (this.heightAt(x + dx, z + dz) > LAYER * 3) return false;
+    }
+    return true;
+  }
+
+  addMachine(type, x, z, dir) {
+    const m = { type, x, z, dir, items: [], buf: 0, bufValue: 0, timer: 0, fuel: 0, stall: false };
+    this.machines.set(key(x, z), m);
+    this.updateBlocked();
+    this.machineVersion++;
+    return m;
+  }
+
+  updateBlocked() {
+    this.blocked.fill(0);
+    for (let i = 0; i < this.blocked.length; i++) {
+      if (this.machines.has(key(Math.floor(cellX(i)), Math.floor(cellZ(i))))) this.blocked[i] = 1;
+    }
+  }
+
+  // ---- 操作 ----
+  command(pid, c) {
+    const p = this.player(pid);
+    const int = Number.isInteger;
+    switch (c?.c) {
+      case 'fx':
+        if (Array.isArray(c.fx)) p.fx = c.fx.slice(0, 6).map(String);
+        break;
+      case 'grab': {
+        if (!int(c.cell) || c.cell < 0 || c.cell >= this.h.length || p.wait > 0) break;
+        const room = this.capacity() - p.carry;
+        if (room < CHIPS) { this.events.push({ e: 'full', to: pid }); break; }
+        const got = this.take(c.cell, Math.ceil(Math.min(this.grabAmount(p), room) / CHIPS)) * CHIPS;
+        if (!got) break;
+        p.wait = this.grabDelay() * 0.9;
+        p.carry += got;
+        p.value += got;
+        this.events.push({ e: 'grab', to: pid, n: got });
+        break;
+      }
+      case 'sell': {
+        if (!p.carry) break;
+        const money = Math.round(p.value * this.priceMul());
+        this.earn(money, p.carry);
+        this.events.push({ e: 'sell', to: pid, money });
+        p.carry = p.value = 0;
+        break;
+      }
+      case 'pick': {
+        const s = this.spicy.find(x => x.id === c.id);
+        if (!s || !this.exposed(s)) break;
+        this.spicy = this.spicy.filter(x => x !== s);
+        this.h[s.cell] = Math.max(0, this.h[s.cell] - 1);
+        this.settle([s.cell]);
+        this.pileVersion++;
+        this.stats.found++;
+        this.events.push({ e: 'found', type: s.type, by: pid });
+        break;
+      }
+      case 'buy': {
+        const t = TECH.find(x => x.id === c.id);
+        if (!t || this.lv(t.id) >= t.max || !this.techOpen(t) || this.money < this.techCost(t)) break;
+        this.money -= this.techCost(t);
+        this.tech[t.id] = this.lv(t.id) + 1;
+        this.events.push({ e: 'buy', name: t.name, level: this.tech[t.id] });
+        break;
+      }
+      case 'place': {
+        const def = MACHINES[c.type];
+        if (!def || !this.lv(def.tech) || !int(c.x) || !int(c.z) || !int(c.dir)) break;
+        const old = this.at(c.x, c.z);
+        // ベルトの上からベルトを引くと向きだけ変わる
+        if (old && old.type === 'belt' && c.type === 'belt') { old.dir = c.dir & 3; this.machineVersion++; break; }
+        if (this.money < def.cost || !this.canPlace(c.type, c.x, c.z)) break;
+        this.money -= def.cost;
+        this.addMachine(c.type, c.x, c.z, c.dir & 3);
+        this.events.push({ e: 'place', to: pid });
+        break;
+      }
+      case 'remove': {
+        const m = this.at(c.x, c.z);
+        if (!m || m.fixed) break;
+        this.machines.delete(key(c.x, c.z));
+        this.money += Math.floor(MACHINES[m.type].cost * 0.8);
+        // 上に載っていた激辛は山へ戻す
+        for (const it of m.items) if (it.k === 'spicy') this.hideSpicy(it.type);
+        this.updateBlocked();
+        this.machineVersion++;
+        break;
+      }
+      case 'boom': {
+        if (!p.fx.includes('jolokia') || p.boom > 0 || !int(c.cell)) break;
+        if (this.take(c.cell, 260, 7)) { p.boom = 30; this.events.push({ e: 'boom' }); }
+        break;
+      }
+      case 'next':
+        if (this.spicy.length) break;
+        this.tier++;
+        this.newPile();
+        this.events.push({ e: 'next' });
+        break;
+    }
+  }
+
+  earn(money, chips) {
+    this.money += money;
+    this.stats.earned += money;
+    this.stats.sold += chips;
+  }
+
+  power() {
+    let supply = 25, demand = 0;
+    for (const m of this.machines.values()) {
+      demand += MACHINES[m.type].power;
+      if (m.type === 'generator' && m.fuel > 0) supply += 80 * (1 + this.lv('gencap') * 0.3);
+    }
+    demand *= 1 - this.lv('eco') * 0.08;
+    return { supply: Math.round(supply), demand: Math.round(demand), eff: demand > supply ? supply / demand : 1 };
+  }
+
+  // ---- 時間を進める ----
+  tick(dt) {
+    this.stats.time += dt;
+    for (const p of Object.values(this.players)) {
+      p.wait -= dt;
+      if (p.boom > 0) p.boom -= dt;
+    }
+    const eff = this.power().eff;
+    const speed = this.beltSpeed() * Math.max(0.2, eff);
+    for (const m of this.machines.values()) {
+      if (m.type === 'arm' || m.type === 'excavator') this.tickArm(m, dt * eff);
+      if (m.type === 'generator' && m.fuel > 0) m.fuel = Math.max(0, m.fuel - dt * 4);
+      this.tickItems(m, dt, speed);
+    }
+  }
+
+  tickArm(m, dt) {
+    m.timer += dt;
+    const period = this.armPeriod(m.type) / (this.hostHas('bluefire') ? 1.2 : 1);
+    if (m.timer < period || m.items.length) return;
+    m.timer = 0;
+    const x = m.x + 0.5, z = m.z + 0.5, range = this.armRange(m.type);
+    const [dx, dz] = DIRS[m.dir];
+    if (!this.at(m.x + dx, m.z + dz)) { m.stall = true; return; }
+
+    const near = this.spicy.find(s => this.exposed(s) && Math.hypot(cellX(s.cell) - x, cellZ(s.cell) - z) <= range);
+    let item = null;
+    if (near) {
+      this.spicy = this.spicy.filter(s => s !== near);
+      this.h[near.cell] = Math.max(0, this.h[near.cell] - 1);
+      this.pileVersion++;
+      item = { k: 'spicy', type: near.type, n: 1, v: 1 };
+    } else {
+      let best = -1, score = -Infinity;
+      for (let i = 0; i < this.h.length; i++) {
+        if (this.h[i] <= this.floorOf(i)) continue;
+        const d = Math.hypot(cellX(i) - x, cellZ(i) - z);
+        if (d <= range && this.h[i] - d * 3 > score) { best = i; score = this.h[i] - d * 3; }
+      }
+      if (best >= 0) {
+        const n = this.take(best, Math.ceil(this.armAmount(m.type) / CHIPS)) * CHIPS;
+        if (n) item = { k: 'chips', n, v: n };
+        m.target = best;
+      }
+    }
+    m.stall = !item;
+    if (item) m.items.push({ ...item, p: 0.5 });
+  }
+
+  // 次のマスが受け取れれば渡す
+  give(m, item) {
+    switch (m.type) {
+      case 'shipper':
+        if (item.k === 'spicy') {
+          this.hideSpicy(item.type);
+          this.events.push({ e: 'lost', type: item.type });
+        } else this.earn(Math.round(item.v * this.priceMul()), item.n);
+        return true;
+      case 'arm':
+      case 'excavator':
+        return false;
+      case 'generator':
+        if (item.k !== 'chips' || m.fuel > 120) return false;
+        m.fuel += item.n;
+        return true;
+      default: {
+        // ベルト上の間隔をあける
+        if (m.items.length >= 3 || m.items.some(i => i.p < 0.34)) return false;
+        m.items.push({ ...item, p: 0 });
+        return true;
+      }
+    }
+  }
+
+  tickItems(m, dt, speed) {
+    if (!m.items.length) return;
+    const [dx, dz] = DIRS[m.dir];
+    const next = this.at(m.x + dx, m.z + dz);
+    let limit = 1;
+    for (let i = 0; i < m.items.length; i++) {
+      const it = m.items[i];
+      it.p = Math.min(limit, it.p + speed * dt);
+      limit = it.p - 0.34;
+    }
+    const it = m.items[0];
+    if (it.p < 0.999) return;
+    if (m.type === 'scanner' && it.k === 'spicy') {
+      m.items.shift();
+      this.stats.found++;
+      this.events.push({ e: 'found', type: it.type, by: null });
+      return;
+    }
+    const out = this.process(m, it);
+    if (out === null) { m.items.shift(); return; }     // 機械の中にためた
+    if (next && this.give(next, out)) m.items.shift();
+  }
+
+  // 機械を通るときの変化。null はまだ出てこないという意味
+  process(m, it) {
+    if (it.k === 'spicy') return it;
+    if (m.type === 'flavor' && it.k === 'chips' && !it.f) {
+      it.v *= 1.6;
+      it.f = 1;
+      return it;
+    }
+    if (m.type === 'bagger' && it.k === 'chips') return this.pack(m, it, it.n, 40, 'bag', 2.5 * (1 + this.lv('bagval') * 0.2));
+    if (m.type === 'boxer' && it.k === 'bag') return this.pack(m, it, 1, 6, 'box', 1.6);
+    return it;
+  }
+
+  pack(m, it, add, need, kind, mul) {
+    m.buf += add;
+    m.bufValue += it.v;
+    m.bufChips = (m.bufChips || 0) + it.n;
+    if (m.buf < need) return null;
+    // 出口が詰まっていてもいいように、品物そのものを箱や袋に置きかえる
+    Object.assign(it, { k: kind, v: m.bufValue * mul, n: m.bufChips });
+    m.buf = m.bufValue = m.bufChips = 0;
+    return it;
+  }
+
+  // ---- 保存と通信 ----
+  serialize(withPile = true) {
+    return {
+      money: this.money, tier: this.tier, tech: this.tech, stats: this.stats, nextId: this.nextId,
+      h: withPile ? this.h : undefined, spicy: this.spicy, mv: this.machineVersion,
+      machines: [...this.machines.values()],
+    };
+  }
+
+  load(d) {
+    this.money = d.money;
+    this.tier = d.tier;
+    this.tech = { ...d.tech };
+    this.stats = { ...d.stats };
+    this.nextId = d.nextId;
+    this.spicy = d.spicy.map(s => ({ ...s }));
+    if (d.h) { this.h = [...d.h]; this.pileVersion++; }
+    this.machines = new Map(d.machines.map(m => [key(m.x, m.z), { ...m, items: m.items.map(i => ({ ...i })) }]));
+    this.machineVersion = d.mv ?? this.machineVersion + 1;
+    this.updateBlocked();
+  }
+}

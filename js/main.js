@@ -1,622 +1,685 @@
 import * as THREE from 'three';
-import { VERSION, SPICY, SIZES, byId } from './data.js';
+import { VERSION, TECH, MACHINES, byId } from './data.js';
 import { save, store, has } from './save.js';
 import { sfx } from './audio.js';
-import { Pile } from './pile.js';
-import { Shelf } from './shelf.js';
+import { Sim, cellAt, cellX, cellZ, ROOM, LAYER } from './sim.js';
+import { buildWorld, SHELF_POS } from './view/world.js';
+import { PileView } from './view/pileview.js';
+import { MachineView, buildModel } from './view/machines.js';
+import { makeHands, Others } from './view/actors.js';
+import { $, toast, hud, buildBar, techTree, resetTree, collection, foundCard, yen } from './ui.js';
 import { hostRoom, joinRoom } from './net.js';
 
-const $ = id => document.getElementById(id);
-const touch = matchMedia('(pointer: coarse)').matches;
+const SAVE_KEY = 'find-spicy-factory';
 const PLAYER_COLORS = ['#ff5a3c', '#3cb4ff', '#6be05a', '#ffd23a', '#d46bff', '#ff8fc4'];
+const touch = matchMedia('(pointer: coarse)').matches;
+const canvas = $('view');
 
-const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: !touch });
-renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? 1.5 : 2));
+// ---- 描画の準備 ----
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !touch, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, touch ? 1.3 : 1.75));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.92;
+renderer.shadowMap.enabled = !touch;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-// ---- 山の舞台 ----
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x2b120b);
-scene.fog = new THREE.Fog(0x2b120b, 26, 55);
-scene.add(new THREE.HemisphereLight(0xfff0d8, 0x5a2a12, 1.7));
-const sun = new THREE.DirectionalLight(0xffffff, 1.7);
-sun.position.set(5, 10, 4);
-scene.add(sun);
+const world = buildWorld(renderer, touch);
+const scene = world.scene;
+const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 90);
+camera.rotation.order = 'YXZ';
+scene.add(camera);
+const hands = makeHands(camera);
+const handRoot = camera.children[0];
+const pileView = new PileView(scene, touch);
+const machineView = new MachineView(scene);
+const others = new Others(scene);
 
-// チェック柄のテーブルクロス
-const cloth = document.createElement('canvas');
-cloth.width = cloth.height = 64;
-const g2 = cloth.getContext('2d');
-g2.fillStyle = '#8f2318'; g2.fillRect(0, 0, 64, 64);
-g2.fillStyle = 'rgba(255,235,205,.22)'; g2.fillRect(0, 0, 32, 64); g2.fillRect(0, 0, 64, 32);
-const clothTex = new THREE.CanvasTexture(cloth);
-clothTex.wrapS = clothTex.wrapT = THREE.RepeatWrapping;
-clothTex.repeat.set(30, 30);
-clothTex.colorSpace = THREE.SRGBColorSpace;
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), new THREE.MeshStandardMaterial({ map: clothTex, roughness: 1 }));
-floor.rotation.x = -Math.PI / 2;
-floor.position.y = -0.05;
-scene.add(floor);
-
-// 激辛への矢印（麻辣の効果）と火柱（死神の効果）
-const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.55, 4), new THREE.MeshBasicMaterial({ color: 0xd14bff, depthTest: false }));
+const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.09, 4), new THREE.MeshBasicMaterial({ color: 0xd14bff, depthTest: false }));
 arrow.geometry.rotateX(Math.PI / 2);
-arrow.renderOrder = 10;
-arrow.visible = false;
+arrow.renderOrder = 30;
 scene.add(arrow);
-const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 14, 12, 1, true),
-  new THREE.MeshBasicMaterial({ color: 0xff2200, transparent: true, opacity: 0.45, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
-pillar.visible = false;
+const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 12, 10, 1, true),
+  new THREE.MeshBasicMaterial({ color: 0xff2200, transparent: true, opacity: 0.4, depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
 scene.add(pillar);
-
-const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 120);
-const view = { yaw: 0.6, pitch: 0.82, dist: 14 };
-let shake = 0;
-
-const shelf = new Shelf();
-const raycaster = new THREE.Raycaster();
-
-// ---- 状態 ----
-let mode = 'title';          // title / play / shelf
-let shelfFrom = 'title';
-let pile = null;
-let round = null;            // { seed, size, types, ops, found }
-let net = null;
-let players = [];            // { id, name, color, score }
-let myId = 'me';
-const cursors = new Map();   // ほかの人の指している場所
-let aim = null;              // 自分が指している山の上の点
-let xrayUntil = 0, pillarUntil = 0, nextPillar = 0;
-const cooldown = { boom: 0, xray: 0 };
+pillar.visible = arrow.visible = false;
 
 function resize() {
-  const w = innerWidth, h = innerHeight;
-  renderer.setSize(w, h, false);
-  camera.aspect = w / h;
+  renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth / innerHeight;
+  camera.fov = camera.aspect < 1 ? 80 : 70;
   camera.updateProjectionMatrix();
-  shelf.resize(w, h);
 }
 addEventListener('resize', resize);
 resize();
 
-// 縦長の画面では引いて、山全体が入るようにする
-function fitDistance() {
-  const r = pile.radius + 1.6;
-  const tan = Math.tan((camera.fov * Math.PI) / 360);
-  return Math.min(34, r / (tan * Math.min(1, camera.aspect * 1.15)));
-}
+// ---- 状態 ----
+let sim = new Sim();          // タイトルの背景にも使う
+let playing = false;
+let net = null;
+let myId = 'me';
+let roster = [];              // { id, name, color, x, y, z, yaw }
+const pos = new THREE.Vector3(0, 0, 7);
+let yaw = 0, pitch = -0.12;
+let build = null;             // 建てようとしている機械の種類
+let buildDir = 0;
+let buildList = [];
+let barKey = '';
+let ghost = null;
+let aim = { pile: null, tile: null, spicy: null, shelf: false };
+let holding = false;
+let lastTile = null;
+let shake = 0, pillarTimer = 8, pillarLeft = 0, xrayLeft = 0;
+const sent = { pos: 0, state: 0, pileVersion: -1, queue: [] };
+let lastSave = 0;
 
-function updateCamera() {
-  const ty = pile ? pile.height * 0.25 : 1;
-  const d = view.dist;
-  camera.position.set(
-    Math.sin(view.yaw) * Math.cos(view.pitch) * d,
-    Math.sin(view.pitch) * d + ty,
-    Math.cos(view.yaw) * Math.cos(view.pitch) * d,
-  );
-  if (shake > 0.001) {
-    camera.position.x += (Math.random() - 0.5) * shake;
-    camera.position.y += (Math.random() - 0.5) * shake;
-  }
-  camera.lookAt(0, ty, 0);
-}
+const me = () => sim.player(myId);
+const isGuest = () => net && !net.host;
+const cleanName = n => String(n ?? '').trim().slice(0, 10) || 'ななし';
 
-// ---- 画面の切り替え ----
-function show(next) {
-  mode = next;
-  $('title').hidden = next !== 'title';
-  $('hud').hidden = next !== 'play';
-  $('shelf').hidden = next !== 'shelf';
-  $('found').hidden = true;
-  if (next === 'shelf') shelf.refresh();
-  if (next === 'play') renderHud();
+// 操作はここを通る。参加者はホストに頼み、ほかは自分で進める
+function cmd(c) {
+  if (isGuest()) net.send({ t: 'cmd', c });
+  else sim.command(myId, c);
 }
+const sendFx = () => cmd({ c: 'fx', fx: save.slots.filter(Boolean) });
 
-let toastTimer;
-function toast(text) {
-  const t = $('toast');
-  t.textContent = text;
-  t.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 2800);
+// ---- 保存 ----
+const hasSave = () => !!localStorage.getItem(SAVE_KEY);
+function saveFactory() {
+  if (!playing || isGuest()) return;
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(sim.serialize())); }
+  catch (e) { console.warn('工場を保存できませんでした', e); }
 }
-
-// ---- 山づくり ----
-function pickType(luck) {
-  const boost = has('gold') ? 3 : 1;
-  const weights = SPICY.map(s => (s.rare === 'ノーマル' ? s.weight : s.weight * luck * boost));
-  let r = Math.random() * weights.reduce((a, b) => a + b, 0);
-  return SPICY[weights.findIndex(w => (r -= w) < 0)] ?? SPICY[0];
+function loadFactory() {
+  const text = localStorage.getItem(SAVE_KEY);
+  if (!text) return new Sim();
+  try { return new Sim(JSON.parse(text)); }
+  catch (e) { console.warn('保存データを読めませんでした', e); return new Sim(); }
 }
+addEventListener('pagehide', saveFactory);
+document.addEventListener('visibilitychange', saveFactory);
 
-function newRound(sizeKey) {
-  const size = SIZES[sizeKey];
-  return {
-    seed: Math.floor(Math.random() * 2 ** 31),
-    size: sizeKey,
-    types: Array.from({ length: size.targets }, () => pickType(size.luck).id),
-    ops: [],
-  };
-}
-
-function loadRound(data) {
-  pile?.dispose();
-  round = { ...data, ops: [], found: 0 };
-  pile = new Pile(scene, SIZES[data.size], data.types.map(byId), data.seed, touch);
-  data.ops.forEach(op => applyOp(op, true));
-  view.dist = fitDistance();
-  view.pitch = 0.82;
-  aim = null;
-  xrayUntil = pillarUntil = 0;
-  nextPillar = 6;
-  pillar.visible = arrow.visible = false;
-  cooldown.boom = cooldown.xray = 0;
-  show('play');
-  renderPlayers();
-}
-
-// 操作を1つ山に反映する。replay は途中参加の人の追いつき用
-function applyOp(op, replay = false) {
-  round.ops.push(op);
-  if (op.t === 'dig') {
-    const n = pile.dig(new THREE.Vector3(op.x, op.y, op.z), op.b, op.d, op.p);
-    if (!replay && n) (op.boom ? sfx.boom() : sfx.crunch());
-  } else if (op.t === 'take') {
-    const target = pile.targets.find(t => t.id === op.i);
-    if (!target) return;
-    pile.take(target);
-    round.found++;
-    if (replay) return;
-    const p = players.find(x => x.id === op.by);
-    if (p) p.score++;
-    if (op.by === myId) celebrate(target.type);
-    else {
-      toast(`${p?.name ?? 'だれか'} が ${target.type.name} を見つけた！`);
-      sfx.found();
-    }
-    renderPlayers();
-    renderHud();
+// ---- 画面 ----
+const panels = ['tech', 'shelf', 'menu', 'found'];
+const panelOpen = () => panels.some(id => !$(id).hidden);
+function openPanel(id) {
+  closePanels();
+  $(id).hidden = false;
+  holding = false;
+  keys.clear();
+  if (document.pointerLockElement) document.exitPointerLock();
+  if (id === 'tech') { resetTree(); techTree(sim, buyTech); }
+  if (id === 'shelf') collection(sendFx);
+  if (id === 'menu') {
+    $('roomRow').hidden = !net;
+    if (net) $('roomCode').textContent = `部屋 ${net.code}（招待リンクをコピー）`;
   }
 }
+function closePanels() { for (const id of panels) $(id).hidden = true; }
+const buyTech = id => cmd({ c: 'buy', id });
 
-// 操作を出す。ホストは順番を決めて全員に配り、参加者はホストに頼む
-function act(op) {
-  op.by = myId;
-  if (!net) applyOp(op);
-  else if (net.host) { applyOp(op); net.broadcast({ t: 'op', op }); }
-  else net.send({ t: 'op', op });
+// 建築バーは中身が変わったときだけ作り直す（毎回作り直すとタップが効かなくなる）
+function refreshBar() {
+  const k = build + Object.keys(sim.tech).join();
+  if (k === barKey) return;
+  barKey = k;
+  buildList = buildBar(sim, build, setBuild);
 }
 
-function takeAllowed(op) {
-  const target = pile.targets.find(t => t.id === op.i);
-  return !!target && pile.isExposed(target);
-}
-
-const round3 = v => Math.round(v * 1000) / 1000;
-function digOp(point, brush, depth, power = 1, boom = false) {
-  return { t: 'dig', x: round3(point.x), y: round3(point.y), z: round3(point.z), b: brush, d: depth, p: power, boom };
-}
-
-function dig(point) {
-  const brush = has('habanero') ? 3 : 2;
-  const depth = has('bluefire') ? 9 : 5;
-  act(digOp(point, brush, depth));
-  if (has('sansho') && Math.random() < 0.25) {
-    const p = point.clone();
-    p.x += (Math.random() - 0.5) * 3;
-    p.z += (Math.random() - 0.5) * 3;
-    act(digOp(p, 2, depth, 0.8));
-    toast('⚡ しびれ連鎖！');
+function setBuild(type) {
+  build = type;
+  if (ghost) { scene.remove(ghost); ghost = null; }
+  lastTile = null;
+  $('buildBar').hidden = !type;
+  $('buildTools').hidden = !type;
+  barKey = '';
+  if (type) {
+    ghost = buildModel(type, true);
+    scene.add(ghost);
+    refreshBar();
   }
 }
+const toggleBuild = () => {
+  if (build) setBuild(null);
+  else if (sim.lv('belt')) setBuild('belt');
+  else toast('先に技術ツリーで「コンベア図面」を取ろう');
+};
 
-function celebrate(type) {
+function enter() {
+  playing = true;
+  $('title').hidden = true;
+  $('hud').hidden = false;
+  closePanels();
+  setBuild(null);
+  pos.set((Math.random() - 0.5) * (net ? 3 : 0), 0, 7);
+  yaw = 0; pitch = -0.12;
+  resetViews();
+  sendFx();
+  if (!touch) lock();
+}
+
+function resetViews() {
+  pileView.version = machineView.version = -1;
+  pileView.last.fill(-1);
+  sent.pileVersion = -1;
+  sent.queue = [];
+}
+
+function leave(message) {
+  saveFactory();
+  net?.close();
+  net = null;
+  playing = false;
+  myId = 'me';
+  roster = [];
+  sim = new Sim();
+  resetViews();
+  closePanels();
+  setBuild(null);
+  $('hud').hidden = true;
+  $('title').hidden = false;
+  $('cont').hidden = !hasSave();
+  $('netMsg').textContent = message ?? '';
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+
+// ---- 出来事 ----
+function onEvent(e) {
+  const mine = e.to === undefined || e.to === myId;
+  if (e.e === 'grab' && mine) { sfx.crunch(); hands.swing(); }
+  else if (e.e === 'sell' && mine) { sfx.coin(); toast(`出荷 +${yen(e.money)}`); }
+  else if (e.e === 'full' && mine) toast('もう持てない！ 出荷口へ運ぼう');
+  else if (e.e === 'place' && mine) sfx.place();
+  else if (e.e === 'buy') { sfx.skill(); toast(`技術解禁：${e.name}${e.level > 1 ? ` Lv${e.level}` : ''}`); }
+  else if (e.e === 'boom') { sfx.boom(); shake = 0.3; }
+  else if (e.e === 'next') { toast('🚚 新しい山が搬入された！'); sfx.boom(); }
+  else if (e.e === 'lost') toast(`😱 ${byId(e.type).name}を出荷してしまった！山に戻って隠れた（スキャナーで防げる）`);
+  else if (e.e === 'found') found(byId(e.type), e.by);
+}
+
+function found(type, by) {
+  sfx.found();
+  if (by !== myId && by !== null) {
+    toast(`${roster.find(p => p.id === by)?.name ?? 'だれか'} が ${type.name} を見つけた！`);
+    return;
+  }
   save.count[type.id] = (save.count[type.id] || 0) + 1;
-  // 棚に空きがあって、まだ飾っていない種類なら自動で飾る
   const empty = save.slots.indexOf(null);
   const auto = empty >= 0 && !has(type.id);
-  if (auto) save.slots[empty] = type.id;
+  if (auto) { save.slots[empty] = type.id; sendFx(); }
   store();
-  sfx.found();
-  shake = 0.5;
   $('burn').classList.remove('on');
   void $('burn').offsetWidth;
   $('burn').classList.add('on');
-  const color = '#' + new THREE.Color(type.glow ?? type.color).getHexString();
-  $('foundRare').textContent = type.rare;
-  $('foundName').textContent = type.name;
-  $('foundName').style.color = color;
-  $('foundHeat').textContent = '辛さ ' + '🔥'.repeat(Math.max(1, Math.round(type.heat / 20)));
-  $('foundDesc').textContent = type.desc;
-  $('foundFx').textContent = `${type.fx}${auto ? '（棚に飾ったので効果発動中）' : has(type.id) ? '（効果発動中）' : '（棚に飾ると発動）'}`;
-  $('found').hidden = false;
+  // スキャナーの回収は作業の邪魔をしないように小さく知らせる
+  if (by === null) { toast(`📡 スキャナーが ${type.name} を回収した！`); return; }
+  openPanel('found');
+  foundCard(type, auto ? '（棚に飾ったので効果発動中）' : has(type.id) ? '（効果発動中）' : '（棚に飾ると発動）');
 }
 
-function renderHud() {
-  if (!pile) return;
-  const left = pile.targets.length;
-  $('status').textContent = left ? `残りの激辛 ${left} 枚` : '全部見つけた！';
-  const canNext = !left && (!net || net.host);
-  $('next').hidden = !canNext;
-  $('waitHost').hidden = !(!left && net && !net.host);
-  $('skillBoom').hidden = !has('jolokia') || !left;
-  $('skillXray').hidden = !has('wasabi') || !left;
-  const fx = $('effects');
-  fx.textContent = '';
-  for (const s of SPICY) if (has(s.id)) {
-    const span = document.createElement('span');
-    span.textContent = '🌶 ' + s.fx.split('：')[0];
-    fx.append(span);
+// ---- 狙い ----
+const raycaster = new THREE.Raycaster();
+const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+function updateAim() {
+  raycaster.setFromCamera({ x: 0, y: 0 }, camera);
+  const ray = raycaster.ray;
+  aim.pile = pileView.raycast(ray, sim.reach() + 0.8);
+  const hit = ray.intersectPlane(floorPlane, new THREE.Vector3());
+  aim.tile = hit && hit.distanceTo(ray.origin) < 9 ? { x: Math.floor(hit.x), z: Math.floor(hit.z) } : null;
+  // 出ている激辛は、視線が近ければ拾える
+  aim.spicy = null;
+  let best = 0.35;
+  for (const s of sim.spicy) {
+    if (!sim.exposed(s)) continue;
+    const p = new THREE.Vector3(cellX(s.cell), s.layer * LAYER + 0.3, cellZ(s.cell));
+    if (p.distanceTo(camera.position) > sim.reach() + 0.8) continue;
+    const d = ray.distanceToPoint(p);
+    if (d < best) { best = d; aim.spicy = s; }
   }
+  const toShelf = SHELF_POS.clone().sub(camera.position);
+  aim.shelf = toShelf.length() < 3.2 && toShelf.normalize().dot(ray.direction) > 0.7;
 }
 
-function renderPlayers() {
-  const box = $('players');
-  box.textContent = '';
-  box.hidden = !net;
-  if (!net) return;
-  const code = document.createElement('button');
-  code.textContent = `部屋 ${net.code} 📋`;
-  code.onclick = () => {
-    const url = `${location.origin}${location.pathname}?room=${net.code}`;
-    navigator.clipboard?.writeText(url).then(() => toast('招待リンクをコピーしました'), () => toast(url));
-  };
-  box.append(code);
-  for (const p of players) {
-    const row = document.createElement('span');
-    row.style.borderColor = p.color;
-    row.textContent = `${p.name}${p.id === myId ? '（あなた）' : ''}  ${p.score}`;
-    box.append(row);
+function nearShipper() {
+  for (const m of sim.machines.values()) {
+    if (m.type === 'shipper' && Math.hypot(m.x + 0.5 - pos.x, m.z + 0.5 - pos.z) < 1.7) return true;
   }
+  return false;
 }
 
-// ---- マルチプレイ ----
-const cleanName = n => String(n ?? '').trim().slice(0, 10) || 'ななし';
-const myName = () => cleanName($('name').value);
+// 左クリック（掴むボタン）を押している間
+function act(first) {
+  if (build) return placeAim(first);
+  if (aim.spicy) { if (first) cmd({ c: 'pick', id: aim.spicy.id }); return; }
+  if (aim.shelf) { if (first) openPanel('shelf'); return; }
+  if (aim.pile && me().wait <= 0) {
+    cmd({ c: 'grab', cell: aim.pile.cell });
+    if (isGuest()) me().wait = sim.grabDelay();
+  } else if (first && !aim.pile) hands.swing();
+}
 
-function setCursor(id, msg) {
-  let c = cursors.get(id);
-  if (!c) {
-    const color = players.find(p => p.id === id)?.color ?? '#fff';
-    c = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.055, 8, 28), new THREE.MeshBasicMaterial({ color, depthTest: false }));
-    c.rotation.x = Math.PI / 2;
-    c.renderOrder = 9;
-    scene.add(c);
-    cursors.set(id, c);
+// 建築。ベルトは押したまま視線を動かすと、なぞった向きに伸びる
+function placeAim(first) {
+  const t = aim.tile;
+  if (!t) return;
+  if (!first && (build !== 'belt' || (lastTile && lastTile.x === t.x && lastTile.z === t.z))) return;
+  if (!first && lastTile) {
+    const dx = t.x - lastTile.x, dz = t.z - lastTile.z;
+    if (Math.abs(dx) + Math.abs(dz) !== 1) { lastTile = t; return; }
+    buildDir = dx === 1 ? 1 : dx === -1 ? 3 : dz === 1 ? 2 : 0;
+    // ひとつ前のベルトをこちら向きに直す
+    if (sim.at(lastTile.x, lastTile.z)?.type === 'belt') cmd({ c: 'place', type: 'belt', ...lastTile, dir: buildDir });
   }
-  c.position.set(msg.x, msg.y + 0.15, msg.z);
-  c.userData.until = performance.now() + 2500;
-}
-
-function dropCursor(id) {
-  const c = cursors.get(id);
-  if (!c) return;
-  c.removeFromParent();
-  c.geometry.dispose();
-  c.material.dispose();
-  cursors.delete(id);
-}
-
-const finite = (...v) => v.every(Number.isFinite);
-// 参加者から届いた操作は、ホストが中身を確かめてから使う
-function checkOp(op, by) {
-  if (op?.t === 'dig' && finite(op.x, op.y, op.z, op.b, op.d, op.p)) {
-    return { ...digOp(op, Math.min(6, Math.max(1, op.b | 0)), Math.min(30, Math.max(1, op.d | 0)), Math.min(2, op.p), !!op.boom), by };
+  const old = sim.at(t.x, t.z);
+  if (!old || (old.type === 'belt' && build === 'belt')) {
+    if (!old && sim.money < MACHINES[build].cost) { if (first) toast('お金が足りない'); }
+    else if (!old && !sim.canPlace(build, t.x, t.z)) { if (first) toast('そこには建てられない'); }
+    else cmd({ c: 'place', type: build, ...t, dir: buildDir });
   }
-  if (op?.t === 'take' && Number.isInteger(op.i) && takeAllowed(op)) return { t: 'take', i: op.i, by };
-  return null;
+  lastTile = t;
 }
 
+function removeAim() {
+  if (!aim.tile) return;
+  const m = sim.at(aim.tile.x, aim.tile.z);
+  if (m?.fixed) toast('最初の出荷口は撤去できない');
+  else if (m) { cmd({ c: 'remove', ...aim.tile }); sfx.place(); }
+}
+
+function use() {
+  if (aim.shelf) openPanel('shelf');
+  else if (nearShipper()) cmd({ c: 'sell' });
+  else if (aim.spicy) cmd({ c: 'pick', id: aim.spicy.id });
+}
+
+function boom() {
+  if (has('jolokia') && aim.pile) cmd({ c: 'boom', cell: aim.pile.cell });
+}
+function xray() {
+  if (has('wasabi')) { xrayLeft = 4; sfx.skill(); }
+}
+
+// ---- キーボード・マウス ----
+const keys = new Set();
+function lock() {
+  try { canvas.requestPointerLock()?.catch?.(() => {}); }
+  catch (e) { console.warn('マウスを固定できないので、ドラッグで見回します', e); }
+}
+addEventListener('keydown', e => {
+  if (!playing || e.target.tagName === 'INPUT') return;
+  const k = e.code;
+  if (k === 'Escape') { if (panelOpen()) closePanels(); else if (build) setBuild(null); else openPanel('menu'); return; }
+  if (k === 'KeyT') { if ($('tech').hidden) openPanel('tech'); else closePanels(); return; }
+  if (panelOpen()) return;
+  keys.add(k);
+  if (k === 'KeyB') toggleBuild();
+  else if (k === 'KeyR') buildDir = (buildDir + 1) % 4;
+  else if (k === 'KeyX') removeAim();
+  else if (k === 'KeyE') use();
+  else if (k === 'KeyQ') xray();
+  else if (k === 'KeyF') boom();
+  else if (build && k.startsWith('Digit')) { const t = buildList[+k.slice(5) - 1]; if (t) setBuild(t); }
+});
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => { keys.clear(); holding = false; });
+
+const look = (dx, dy, k) => {
+  yaw -= dx * k;
+  pitch = Math.max(-1.45, Math.min(1.3, pitch - dy * k));
+};
+addEventListener('mousemove', e => {
+  if (document.pointerLockElement === canvas) look(e.movementX, e.movementY, 0.0022);
+});
+
+// ---- 画面を触る操作（指、または固定できないときのマウス） ----
+const pointers = new Map();
+canvas.addEventListener('pointerdown', e => {
+  if (!playing || panelOpen()) return;
+  if (document.pointerLockElement === canvas) {
+    if (e.button === 2) removeAim();
+    else { holding = true; act(true); }
+    return;
+  }
+  canvas.setPointerCapture(e.pointerId);
+  const p = { x: e.clientX, y: e.clientY, mouse: e.pointerType === 'mouse', moved: 0 };
+  pointers.set(e.pointerId, p);
+  if (!p.mouse) return;
+  if (e.button === 2) return removeAim();
+  lock();
+  // 固定できない環境では、動かさずに押し続けるとつかむ
+  setTimeout(() => {
+    if (document.pointerLockElement !== canvas && pointers.get(e.pointerId) === p && p.moved < 10) { holding = true; act(true); }
+  }, 180);
+});
+canvas.addEventListener('pointermove', e => {
+  const p = pointers.get(e.pointerId);
+  if (!p || document.pointerLockElement === canvas) return;
+  p.moved += Math.abs(e.clientX - p.x) + Math.abs(e.clientY - p.y);
+  look(e.clientX - p.x, e.clientY - p.y, p.mouse ? 0.004 : 0.006);
+  p.x = e.clientX; p.y = e.clientY;
+});
+const release = e => {
+  if (pointers.get(e.pointerId)?.mouse) holding = false;
+  pointers.delete(e.pointerId);
+};
+canvas.addEventListener('pointerup', release);
+canvas.addEventListener('pointercancel', release);
+addEventListener('mouseup', () => { holding = false; });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('wheel', () => { if (build && !panelOpen()) buildDir = (buildDir + 1) % 4; }, { passive: true });
+
+// 左下の移動スティック
+const stick = { id: null, x: 0, y: 0 };
+const pad = $('stick'), knob = $('knob');
+function moveStick(e) {
+  const r = pad.getBoundingClientRect();
+  let x = (e.clientX - r.left - r.width / 2) / (r.width / 2), y = (e.clientY - r.top - r.height / 2) / (r.height / 2);
+  const len = Math.hypot(x, y);
+  if (len > 1) { x /= len; y /= len; }
+  stick.x = x; stick.y = y;
+  knob.style.transform = `translate(${x * 36}px,${y * 36}px)`;
+}
+pad.addEventListener('pointerdown', e => { stick.id = e.pointerId; pad.setPointerCapture(e.pointerId); moveStick(e); });
+pad.addEventListener('pointermove', e => { if (e.pointerId === stick.id) moveStick(e); });
+const endStick = () => { stick.id = null; stick.x = stick.y = 0; knob.style.transform = ''; };
+pad.addEventListener('pointerup', endStick);
+pad.addEventListener('pointercancel', endStick);
+
+const holdButton = $('grabBtn');
+holdButton.addEventListener('pointerdown', e => { holdButton.setPointerCapture(e.pointerId); holding = true; act(true); });
+holdButton.addEventListener('pointerup', () => { holding = false; });
+holdButton.addEventListener('pointercancel', () => { holding = false; });
+
+$('useBtn').onclick = use;
+$('buildBtn').onclick = toggleBuild;
+$('techBtn').onclick = () => openPanel('tech');
+$('menuBtn').onclick = () => openPanel('menu');
+$('rotBtn').onclick = () => { buildDir = (buildDir + 1) % 4; };
+$('delBtn').onclick = removeAim;
+$('xrayBtn').onclick = xray;
+$('boomBtn').onclick = boom;
+$('next').onclick = () => cmd({ c: 'next' });
+for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => { closePanels(); if (!touch) lock(); };
+$('quit').onclick = () => leave();
+const muteLabel = () => { $('mute').textContent = save.mute ? '🔇 音を出す' : '🔊 音を消す'; };
+$('mute').onclick = () => { save.mute = !save.mute; store(); muteLabel(); };
+$('roomCode').onclick = () => {
+  const url = `${location.origin}${location.pathname}?room=${net.code}`;
+  navigator.clipboard?.writeText(url).then(() => toast('招待リンクをコピーしました'), () => toast(url));
+};
+
+// ---- マルチプレイ（ホストが工場を動かし、みんなに配る） ----
 const hostHandlers = {
   onData(id, msg) {
-    if (msg?.t === 'hello' && !players.some(p => p.id === id)) {
-      const color = PLAYER_COLORS.find(c => !players.some(p => p.color === c)) ?? '#fff';
-      players.push({ id, name: cleanName(msg.name), color, score: 0 });
-      net.send(id, { t: 'init', you: id, players, round: { seed: round.seed, size: round.size, types: round.types, ops: round.ops } });
-      net.broadcast({ t: 'players', players }, id);
-      toast(`${cleanName(msg.name)} が参加しました`);
-      renderPlayers();
-    } else if (!players.some(p => p.id === id)) return;
-    else if (msg?.t === 'op') {
-      const op = checkOp(msg.op, id);
-      if (op) { applyOp(op); net.broadcast({ t: 'op', op }); }
-    } else if (msg?.t === 'cur' && finite(msg.x, msg.y, msg.z)) {
-      setCursor(id, msg);
-      net.broadcast({ t: 'cur', id, x: msg.x, y: msg.y, z: msg.z }, id);
+    if (msg?.t === 'hello' && !roster.some(p => p.id === id)) {
+      const color = PLAYER_COLORS.find(c => !roster.some(p => p.color === c)) ?? '#fff';
+      roster.push({ id, name: cleanName(msg.name), color, x: 0, y: 0, z: 7, yaw: 0 });
+      net.send(id, { t: 'init', you: id, host: myId, state: sim.serialize(), players: sim.players, roster });
+      toast(`${cleanName(msg.name)} が出勤しました`);
+    } else if (!roster.some(p => p.id === id)) return;
+    else if (msg?.t === 'cmd') sim.command(id, msg.c);
+    else if (msg?.t === 'pos' && [msg.x, msg.y, msg.z, msg.yaw].every(Number.isFinite)) {
+      Object.assign(roster.find(p => p.id === id), { x: msg.x, y: msg.y, z: msg.z, yaw: msg.yaw });
     }
   },
   onLeave(id) {
-    const p = players.find(x => x.id === id);
+    const p = roster.find(x => x.id === id);
     if (!p) return;
-    players = players.filter(x => x !== p);
-    dropCursor(id);
-    net.broadcast({ t: 'players', players, left: id });
-    toast(`${p.name} が退出しました`);
-    renderPlayers();
+    roster = roster.filter(x => x !== p);
+    delete sim.players[id];
+    toast(`${p.name} が退勤しました`);
   },
 };
-
 const guestHandlers = {
   onData(msg) {
-    if (msg.t === 'full') { leaveRoom(); netMessage('部屋が満員です'); }
+    if (msg.t === 'full') leave('部屋が満員です');
     else if (msg.t === 'init') {
       myId = msg.you;
-      players = msg.players;
-      loadRound(msg.round);
-    } else if (msg.t === 'players') {
-      players = msg.players;
-      if (msg.left) dropCursor(msg.left);
-      renderPlayers();
-    } else if (!pile) return;
-    else if (msg.t === 'op') applyOp(msg.op);
-    else if (msg.t === 'cur') setCursor(msg.id, msg);
+      roster = msg.roster;
+      sim = new Sim(msg.state);
+      sim.hostId = msg.host;
+      sim.players = msg.players;
+      enter();
+    } else if (!playing) return;
+    else if (msg.t === 'state') {
+      sim.load(msg.state);
+      sim.players = msg.players;
+      roster = msg.roster;
+      msg.events.forEach(onEvent);
+    }
   },
-  onClose() {
-    leaveRoom();
-    netMessage('ホストとの接続が切れました');
-  },
+  onClose() { leave('ホストとの接続が切れました'); },
 };
 
-function netMessage(text) { $('netMsg').textContent = text; }
-
-function leaveRoom() {
-  net?.close();
-  net = null;
-  players = [];
-  myId = 'me';
-  for (const id of [...cursors.keys()]) dropCursor(id);
-  pile?.dispose();
-  pile = null;
-  renderPlayers();
-  show('title');
-}
-
 let connecting = false;
-async function connect(asHost, sizeKey) {
+async function connect(asHost, fresh) {
   if (connecting) return;
   connecting = true;
-  netMessage('接続中…');
-  save.name = myName();
+  $('netMsg').textContent = '接続中…';
+  save.name = cleanName($('name').value);
   store();
   try {
     if (asHost) {
       net = await hostRoom(hostHandlers);
-      players = [{ id: myId, name: myName(), color: PLAYER_COLORS[0], score: 0 }];
-      loadRound(newRound(sizeKey));
-      toast(`部屋コード ${net.code}。上のボタンで招待リンクをコピーできます`);
+      roster = [{ id: myId, name: save.name, color: PLAYER_COLORS[0], x: 0, y: 0, z: 7, yaw: 0 }];
+      start(fresh);
+      toast(`部屋コード ${net.code}。メニュー（☰）から招待リンクをコピーできます`);
     } else {
       const code = $('code').value.trim().toUpperCase();
       if (code.length !== 5) throw new Error('部屋コード（5文字）を入れてください');
       net = await joinRoom(code, guestHandlers);
-      net.send({ t: 'hello', name: myName() });
+      net.send({ t: 'hello', name: save.name });
     }
-    netMessage('');
+    $('netMsg').textContent = '';
   } catch (e) {
     console.warn(e);
-    netMessage(e.type === 'peer-unavailable' ? 'その部屋は見つかりません' : e.message || '接続できませんでした');
+    net = null;
+    $('netMsg').textContent = e.type === 'peer-unavailable' ? 'その部屋は見つかりません' : e.message || '接続できませんでした';
   }
   connecting = false;
 }
 
-// ---- 入力 ----
-const pointers = new Map();
-let gesture = null;       // 'dig' / 'rotate' / 'pinch'
-let lastDig = 0, lastSent = 0, pinch = null;
-
-function setRay(e, cam = camera) {
-  raycaster.setFromCamera({ x: (e.clientX / innerWidth) * 2 - 1, y: -(e.clientY / innerHeight) * 2 + 1 }, cam);
+function start(fresh) {
+  sim = fresh ? new Sim() : loadFactory();
+  sim.hostId = myId;
+  enter();
 }
-
-function pointAt(e) {
-  setRay(e);
-  return pile.raycast(raycaster.ray);
+function startButton(fresh) {
+  if (fresh && hasSave() && !confirm('いまの工場を消して、最初から始めますか？（コレクションは残ります）')) return;
+  if ($('multi').checked) connect(true, fresh);
+  else start(fresh);
 }
-
-function setAim(hit) {
-  aim = hit ? hit.point.clone() : null;
-  const now = performance.now();
-  if (aim && net && now - lastSent > 100) {
-    lastSent = now;
-    const msg = { t: 'cur', x: round3(aim.x), y: round3(aim.y), z: round3(aim.z) };
-    if (net.host) net.broadcast({ ...msg, id: myId });
-    else net.send(msg);
-  }
-}
-
-// 激辛が見えている所を押したら獲得、それ以外はかき分ける
-function press(hit, fresh) {
-  const target = pile.exposedTarget(hit.cell);
-  if (target) {
-    if (fresh) { act({ t: 'take', i: target.id }); gesture = null; }
-    return;
-  }
-  dig(hit.point);
-  lastDig = performance.now();
-}
-
-const canvas = $('view');
-canvas.addEventListener('pointerdown', e => {
-  canvas.setPointerCapture(e.pointerId);
-  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (mode === 'shelf') { setRay(e, shelf.camera); shelf.click(raycaster); return; }
-  if (mode !== 'play' || !pile) return;
-  if (pointers.size === 2) { gesture = 'pinch'; pinch = null; aim = null; return; }
-  if (pointers.size > 2) return;
-  const hit = e.button === 2 ? null : pointAt(e);
-  gesture = hit ? 'dig' : 'rotate';
-  if (hit) { setAim(hit); press(hit, true); }
-});
-
-canvas.addEventListener('pointermove', e => {
-  const prev = pointers.get(e.pointerId);
-  if (mode !== 'play' || !pile) return;
-  if (!prev) {                         // マウスを乗せただけのときもセンサーは働く
-    if (e.pointerType === 'mouse') setAim(pointAt(e));
-    return;
-  }
-  const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
-  prev.x = e.clientX; prev.y = e.clientY;
-  if (gesture === 'rotate') rotate(dx, dy);
-  else if (gesture === 'pinch' && pointers.size === 2) {
-    const [a, b] = [...pointers.values()];
-    const now = { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-    if (pinch) {
-      zoom(pinch.d / Math.max(1, now.d));
-      rotate(now.x - pinch.x, now.y - pinch.y);
-    }
-    pinch = now;
-  } else if (gesture === 'dig') {
-    const hit = pointAt(e);
-    setAim(hit);
-    if (hit && performance.now() - lastDig > 90) press(hit, false);
-  }
-});
-
-function release(e) {
-  pointers.delete(e.pointerId);
-  if (!pointers.size) gesture = null;
-  else if (gesture === 'pinch') gesture = 'none';   // 2本指の片方を離しても掘らない
-}
-canvas.addEventListener('pointerup', release);
-canvas.addEventListener('pointercancel', release);
-canvas.addEventListener('contextmenu', e => e.preventDefault());
-
-function rotate(dx, dy) {
-  view.yaw -= dx * 0.007;
-  view.pitch = Math.min(1.45, Math.max(0.28, view.pitch + dy * 0.005));
-}
-function zoom(f) { view.dist = Math.min(40, Math.max(5, view.dist * f)); }
-canvas.addEventListener('wheel', e => { e.preventDefault(); if (mode === 'play') zoom(e.deltaY > 0 ? 1.1 : 0.9); }, { passive: false });
-addEventListener('keydown', e => {
-  if (mode !== 'play' || e.target.tagName === 'INPUT') return;
-  if (e.key === 'a' || e.key === 'ArrowLeft') view.yaw -= 0.3;
-  if (e.key === 'd' || e.key === 'ArrowRight') view.yaw += 0.3;
-});
-
-// ---- ボタン ----
-for (const b of document.querySelectorAll('[data-size]')) {
-  b.onclick = () => {
-    const key = b.dataset.size;
-    if ($('multi').checked) connect(true, key);
-    else loadRound(newRound(key));
-  };
-}
-$('multi').onchange = () => { $('multiBox').hidden = !$('multi').checked; netMessage(''); };
+$('cont').onclick = () => startButton(false);
+$('new').onclick = () => startButton(true);
 $('join').onclick = () => connect(false);
-$('next').onclick = () => {
-  const data = newRound(round.size);
-  loadRound(data);
-  net?.broadcast({ t: 'init', you: null, players, round: data });
-};
-$('back').onclick = () => leaveRoom();
-$('toShelf').onclick = () => { shelfFrom = 'title'; show('shelf'); };
-$('shelfBack').onclick = () => show(shelfFrom === 'play' && pile ? 'play' : 'title');
-$('hudShelf').onclick = () => { shelfFrom = 'play'; show('shelf'); };
-$('foundNext').onclick = () => { $('found').hidden = true; };
-$('foundShelf').onclick = () => { shelfFrom = 'play'; show('shelf'); };
-$('rotL').onclick = () => { view.yaw -= 0.5; };
-$('rotR').onclick = () => { view.yaw += 0.5; };
-const muteLabel = () => { $('mute').textContent = save.mute ? '🔇' : '🔊'; };
-$('mute').onclick = () => { save.mute = !save.mute; store(); muteLabel(); };
+$('multi').onchange = () => { $('multiBox').hidden = !$('multi').checked; $('netMsg').textContent = ''; };
 
-$('skillBoom').onclick = () => {
-  if (cooldown.boom > 0 || !pile.targets.length) return;
-  cooldown.boom = 25;
-  shake = 0.7;
-  const p = aim ?? new THREE.Vector3((Math.random() - 0.5) * pile.radius, pile.height * 0.5, (Math.random() - 0.5) * pile.radius);
-  act(digOp(p, 5, 16, 1.6, true));
-};
-$('skillXray').onclick = () => {
-  if (cooldown.xray > 0 || !pile.targets.length) return;
-  cooldown.xray = 30;
-  xrayUntil = 1.8;
-  pile.setXray(true);
-  sfx.skill();
-};
-
-// ---- 毎フレーム ----
-function nearest(p) {
-  let best = null, d = Infinity;
-  for (const t of pile.targets) {
-    const dd = t.chip.pos.distanceTo(p);
-    if (dd < d) { d = dd; best = t; }
-  }
-  return best && { target: best, d };
-}
-
-function updateSensor(time) {
-  const n = aim && nearest(aim);
-  arrow.visible = false;
-  if (!n) {
-    $('sensorBar').style.width = '0';
-    $('sensorText').textContent = pile.targets.length ? (touch ? 'ポテチに指を当てて辛さを探ろう' : 'ポテチの上にカーソルを乗せて辛さを探ろう') : '🎉 この山の激辛は食べ尽くした';
-    return;
-  }
-  const temp = Math.max(0, Math.min(1, 1 - n.d / (pile.radius * 1.25)));
-  const label = temp > 0.86 ? '🔥🔥 激アツ！！' : temp > 0.7 ? '🔥 熱い！' : temp > 0.52 ? 'あったかい' : temp > 0.32 ? 'ぬるい' : '冷たい…';
-  $('sensorText').textContent = label + (has('aotou') ? `　あと ${Math.round(n.d * 10)} cm` : '');
-  $('sensorBar').style.width = `${Math.round(temp * 100)}%`;
-  if (has('mala')) {
-    const to = n.target.chip.pos;
-    const dir = new THREE.Vector3(to.x - aim.x, 0, to.z - aim.z);
-    if (dir.length() > 0.4) {
-      dir.normalize();
-      arrow.position.copy(aim).addScaledVector(dir, 0.75);
-      arrow.position.y += 0.45 + Math.sin(time * 6) * 0.05;
-      arrow.lookAt(arrow.position.clone().add(dir));
-      arrow.visible = true;
+// ---- 時間を進める。裏のタブでも動くように描画とは分ける ----
+let lastTick = performance.now();
+setInterval(() => {
+  const now = performance.now();
+  let dt = Math.min(2, (now - lastTick) / 1000);
+  lastTick = now;
+  if (!playing) return;
+  if (isGuest()) {
+    // 参加者はベルトの見た目だけ先に進める
+    for (const m of sim.machines.values()) for (const it of m.items) it.p = Math.min(1, it.p + sim.beltSpeed() * dt);
+    me().wait -= dt;
+  } else {
+    // 一人のときは、メニューを開いていても工場は動き続ける
+    for (; dt > 0; dt -= 0.1) sim.tick(Math.min(0.1, dt));
+    const events = sim.events.splice(0);
+    events.forEach(onEvent);
+    if (net) {
+      sent.queue.push(...events);
+      if (now - sent.state > 180) {
+        sent.state = now;
+        const withPile = sim.pileVersion !== sent.pileVersion;
+        sent.pileVersion = sim.pileVersion;
+        net.broadcast({ t: 'state', state: sim.serialize(withPile), players: sim.players, roster, events: sent.queue });
+        sent.queue = [];
+      }
     }
+    if (now - lastSave > 5000) { lastSave = now; saveFactory(); }
+  }
+  if (net && now - sent.pos > 100) {
+    sent.pos = now;
+    const mine = { x: +pos.x.toFixed(2), y: +pos.y.toFixed(2), z: +pos.z.toFixed(2), yaw: +yaw.toFixed(2) };
+    if (net.host) Object.assign(roster[0], mine);
+    else net.send({ t: 'pos', ...mine });
+  }
+  // 出荷口に近づいたら自動で出荷
+  if (me().carry && !build && nearShipper()) cmd({ c: 'sell' });
+}, 50);
+
+// ---- 歩く ----
+function blockedAt(x, z) {
+  const m = sim.at(Math.floor(x), Math.floor(z));
+  return m && m.type !== 'belt';
+}
+function move(dt) {
+  if (panelOpen()) return false;
+  let f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - stick.y;
+  let r = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + stick.x;
+  const len = Math.hypot(f, r);
+  if (len < 0.1) return false;
+  if (len > 1) { f /= len; r /= len; }
+  let speed = sim.walkSpeed(save.slots) * (keys.has('ShiftLeft') ? 1.35 : 1);
+  if (sim.heightAt(pos.x, pos.z) > 0.3) speed *= 0.6;           // 山の上は歩きにくい
+  const dx = (-Math.sin(yaw) * f + Math.cos(yaw) * r) * speed * dt;
+  const dz = (-Math.cos(yaw) * f - Math.sin(yaw) * r) * speed * dt;
+  const limit = ROOM - 0.6;
+  const tryMove = (x, z) => {
+    // 機械にはぶつかる。山は一段ずつなら登れる
+    if (blockedAt(x, z) && !blockedAt(pos.x, pos.z)) return;
+    if (sim.heightAt(x, z) - pos.y > 0.55) return;
+    pos.x = Math.max(-limit, Math.min(limit, x));
+    pos.z = Math.max(-limit, Math.min(limit, z));
+  };
+  tryMove(pos.x + dx, pos.z);
+  tryMove(pos.x, pos.z + dz);
+  return true;
+}
+
+// ---- 激辛の手がかり ----
+function sensor() {
+  const on = sim.lv('sensor') > 0;
+  $('sensor').hidden = !on;
+  arrow.visible = false;
+  if (!on) return;
+  const from = aim.pile?.point ?? pos;
+  let best = null, dist = Infinity;
+  for (const s of sim.spicy) {
+    const p = new THREE.Vector3(cellX(s.cell), s.layer * LAYER, cellZ(s.cell));
+    const d = p.distanceTo(from);
+    if (d < dist) { dist = d; best = p; }
+  }
+  const range = 3 + sim.lv('sense') * 1.5;
+  const temp = best ? Math.max(0, 1 - dist / range) : 0;
+  const text = !best ? '🎉 この山の激辛は全部見つけた' : temp > 0.75 ? '🔥🔥 激アツ！！' : temp > 0.55 ? '🔥 熱い！' : temp > 0.35 ? 'あったかい' : temp > 0.1 ? 'ぬるい' : '反応なし…';
+  $('sensorText').textContent = text + (best && has('aotou') ? `　${dist.toFixed(1)} m` : '');
+  $('sensorBar').style.width = `${temp * 100}%`;
+  if (best && has('mala')) {
+    arrow.position.copy(camera.position).add(new THREE.Vector3(0, 0.17, -0.6).applyQuaternion(camera.quaternion));
+    arrow.lookAt(arrow.position.clone().add(best.sub(camera.position)));
+    arrow.visible = true;
   }
 }
 
+function prompt() {
+  let text = '';
+  if (build) text = `${MACHINES[build].name} ${yen(MACHINES[build].cost)}${touch ? '' : '　クリック：建てる　R：回転　X：撤去　B：やめる'}`;
+  else if (aim.spicy) text = `${touch ? '掴む' : 'クリック'}：${byId(aim.spicy.type).name}を拾う！`;
+  else if (aim.shelf) text = `${touch ? '使う' : 'E'}：コレクションを飾る`;
+  else if (aim.pile) text = me().carry >= sim.capacity() - 2 ? 'もう持てない。出荷口へ！' : `${touch ? '掴む' : '長押し'}：つかむ`;
+  $('prompt').textContent = text;
+}
+
+// ---- 描画 ----
 const clock = new THREE.Clock();
-let time = 0;
+let time = 0, hudTimer = 0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(0.05, clock.getDelta());
   time += dt;
-  if (mode === 'shelf') {
-    shelf.update(time);
-    renderer.render(shelf.scene, shelf.camera);
-    return;
-  }
-  shake *= Math.pow(0.02, dt);
-  if (pile) {
-    pile.update(dt, time);
-    if (xrayUntil > 0 && (xrayUntil -= dt) <= 0) pile.setXray(false);
-    for (const key of ['boom', 'xray']) {
-      cooldown[key] = Math.max(0, cooldown[key] - dt);
-      const btn = $(key === 'boom' ? 'skillBoom' : 'skillXray');
-      btn.querySelector('i').style.width = `${(cooldown[key] / (key === 'boom' ? 25 : 30)) * 100}%`;
-    }
-    if (has('reaper') && pile.targets.length && (nextPillar -= dt) <= 0) {
-      nextPillar = 12;
-      pillarUntil = 0.9;
-      const t = pile.targets[Math.floor(Math.random() * pile.targets.length)];
-      pillar.position.set(t.chip.pos.x, 7, t.chip.pos.z);
-    }
-    pillar.visible = (pillarUntil -= dt) > 0;
-    updateSensor(time);
+  let moving = false;
+  if (playing) {
+    moving = move(dt);
+    const ground = sim.heightAt(pos.x, pos.z);
+    pos.y += (ground - pos.y) * Math.min(1, dt * 10);
+    camera.position.set(pos.x, pos.y + 1.6 + (moving ? Math.sin(time * 9) * 0.02 : 0), pos.z);
+    camera.rotation.set(pitch, yaw, 0);
   } else {
-    view.yaw += dt * 0.1;
+    // タイトルでは倉庫をゆっくり眺める
+    camera.position.set(Math.sin(time * 0.06) * 13, 7, Math.cos(time * 0.06) * 13 - 3);
+    camera.lookAt(0, 1.5, -5);
   }
-  const now = performance.now();
-  for (const c of cursors.values()) c.visible = c.userData.until > now;
-  updateCamera();
+  if (shake > 0.002) {
+    camera.position.x += (Math.random() - 0.5) * shake;
+    camera.position.y += (Math.random() - 0.5) * shake;
+    shake *= Math.pow(0.01, dt);
+  }
+  camera.updateMatrixWorld();
+
+  pileView.sync(sim);
+  pileView.update(dt);
+  xrayLeft -= dt;
+  pileView.syncSpicy(sim, time, xrayLeft > 0);
+  machineView.update(sim, time, dt);
+  world.updateShelf(save.slots, save.stand, time);
+  others.sync(playing ? roster : [], myId, dt);
+  handRoot.visible = playing;
+
+  if (playing) {
+    hands.update(dt, time, sim, me().carry / sim.capacity(), moving);
+    updateAim();
+    if (holding && !panelOpen()) act(false);
+    sensor();
+    prompt();
+    if (ghost) {
+      ghost.visible = !!aim.tile;
+      if (aim.tile) {
+        ghost.position.set(aim.tile.x + 0.5, 0.01, aim.tile.z + 0.5);
+        ghost.rotation.y = -buildDir * (Math.PI / 2);
+        const ok = sim.canPlace(build, aim.tile.x, aim.tile.z) && sim.money >= MACHINES[build].cost;
+        ghost.userData.ghost.color.set(ok ? 0x55ff88 : 0xff4433);
+      }
+    }
+    if (has('reaper') && sim.spicy.length && (pillarTimer -= dt) <= 0) {
+      pillarTimer = 14;
+      pillarLeft = 1.2;
+      const s = sim.spicy[Math.floor(Math.random() * sim.spicy.length)];
+      pillar.position.set(cellX(s.cell), 6, cellZ(s.cell));
+    }
+    if ((hudTimer -= dt) <= 0) {
+      hudTimer = 0.15;
+      hud(sim, me());
+      $('xrayBtn').hidden = !has('wasabi');
+      $('boomBtn').hidden = !has('jolokia');
+      if (!$('tech').hidden) techTree(sim, buyTech);
+      if (build) refreshBar();
+    }
+  }
+  pillar.visible = playing && (pillarLeft -= dt) > 0;
   renderer.render(scene, camera);
 });
 
 // ---- 起動 ----
 $('ver').textContent = VERSION;
 $('name').value = save.name ?? '';
+$('cont').hidden = !hasSave();
 muteLabel();
 const invited = new URLSearchParams(location.search).get('room');
 if (invited) {
   $('multi').checked = true;
   $('multiBox').hidden = false;
   $('code').value = invited.toUpperCase().slice(0, 5);
-  netMessage('名前を入れて「参加する」を押してください');
+  $('netMsg').textContent = '名前を入れて「参加する」を押してください';
 }
 
-// 動作確認用（localhost のときだけ）
-if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
-  window.__game = { get pile() { return pile; }, get net() { return net; }, get players() { return players; }, act, camera, view, save };
+// 動作確認用（手元のサーバーのときだけ）
+if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
+  window.__game = {
+    get sim() { return sim; }, get roster() { return roster; }, get net() { return net; }, pos, TECH, cmd, cellAt,
+    look(y, p) { yaw = y; pitch = p; }, setBuild, openPanel, closePanels,
+  };
 }

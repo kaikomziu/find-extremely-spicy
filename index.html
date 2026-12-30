@@ -4,9 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Find the Extremely spicy🔥</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="css/style.css">
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"}}</script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"}}</script>
 </head>
 <body>
 <canvas id="view"></canvas>
@@ -15,50 +16,86 @@
 <!-- タイトル -->
 <section id="title" class="screen">
   <h1>Find the<br><span>Extremely spicy</span>🔥</h1>
-  <p>ポテチの山の中にかくれた激辛ポテチを探し出せ！</p>
-  <label class="check"><input type="checkbox" id="multi"> 👥 みんなで遊ぶ（早い者勝ち・6人まで）</label>
+  <p>ポテチの山から激辛を探し出せ。手掘りから始めて、工場を育てよう。</p>
+  <div class="row">
+    <button id="cont" class="big" hidden>▶ つづきから</button>
+    <button id="new" class="big">🏭 はじめから</button>
+  </div>
+  <label class="check"><input type="checkbox" id="multi"> 👥 みんなで工場を動かす（6人まで）</label>
   <div id="multiBox" hidden>
     <input id="name" maxlength="10" placeholder="なまえ" autocomplete="off">
     <div class="row">
       <input id="code" maxlength="5" placeholder="部屋コード" autocomplete="off" autocapitalize="characters">
       <button id="join">参加する</button>
     </div>
-    <small>部屋を作るときは、下の山の大きさを選んでね</small>
-    <small id="netMsg"></small>
+    <small>部屋を作るときは「つづきから」か「はじめから」を押してね</small>
   </div>
-  <div class="sizes">
-    <button data-size="s"><b>小盛り</b><small>激辛 1枚</small></button>
-    <button data-size="m"><b>大盛り</b><small>激辛 2枚・レア率↑</small></button>
-    <button data-size="l"><b>鬼盛り</b><small>激辛 3枚・レア率↑↑</small></button>
-  </div>
-  <button id="toShelf" class="sub">🏆 飾り棚・図鑑</button>
-  <p class="how">ポテチの上をタップ／なぞる：かき分ける<br>何もない所をドラッグ・右ドラッグ・2本指：回転　ホイール・ピンチ：拡大</p>
+  <small id="netMsg"></small>
+  <p class="how">WASD：歩く　マウス：見回す　左長押し：つかむ　出荷口に近づくと売れる<br>T：技術ツリー　B：建築　R：回転　X：撤去　E：使う　Esc：メニュー</p>
   <p class="credit">制作：かるわか ／ AI（Claude Code）で作成 ／ <span id="ver"></span></p>
 </section>
 
 <!-- プレイ中の表示 -->
-<section id="hud" hidden>
-  <div id="top">
-    <button id="back">← もどる</button>
-    <div id="status"></div>
-    <div class="row"><button id="hudShelf">🏆</button><button id="mute">🔊</button></div>
+<div id="hud" hidden>
+  <div id="stats">
+    <div id="money">¥0</div>
+    <div id="carryText"></div>
+    <div class="bar"><i id="carryBar"></i></div>
+    <div id="info"></div>
   </div>
-  <div id="sensor">
-    <div id="sensorText">ポテチに指を当てて辛さを探ろう</div>
+  <div id="sensor" hidden>
+    <div id="sensorText"></div>
     <div class="bar"><i id="sensorBar"></i></div>
   </div>
-  <div id="effects"></div>
-  <div id="players" hidden></div>
-  <div id="center"><button id="next" hidden>🌋 次の山へ</button><span id="waitHost" hidden>ホストが次の山を作るのを待っています</span></div>
-  <div id="bottom">
-    <button class="rot" id="rotL">⟲</button>
-    <button class="skill" id="skillBoom" hidden>🌋 大噴火<i></i></button>
-    <button class="skill" id="skillXray" hidden>👀 透視<i></i></button>
-    <button class="rot" id="rotR">⟳</button>
+  <div id="topRight">
+    <button id="techBtn">🌳 技術<kbd>T</kbd></button>
+    <button id="buildBtn" hidden>🔧 建築<kbd>B</kbd></button>
+    <button id="menuBtn">☰</button>
+  </div>
+  <div id="cross"></div>
+  <div id="prompt"></div>
+  <button id="next" hidden>🚚 次の山を搬入する</button>
+  <div id="buildBar" hidden></div>
+  <div id="stick"><div id="knob"></div></div>
+  <div id="actions">
+    <div id="buildTools" hidden>
+      <button id="rotBtn">⟳ 回転</button>
+      <button id="delBtn">🗑 撤去</button>
+    </div>
+    <button id="boomBtn" hidden>🌋<kbd>F</kbd></button>
+    <button id="xrayBtn" hidden>👀<kbd>Q</kbd></button>
+    <button id="useBtn" class="touchOnly">使う</button>
+    <button id="grabBtn" class="touchOnly">掴む</button>
+  </div>
+</div>
+<div id="toasts"></div>
+
+<!-- 技術ツリー -->
+<section id="tech" class="panel" hidden>
+  <header><h2>🌳 技術ツリー</h2><b id="treeMoney"></b><button data-close>✕ 閉じる</button></header>
+  <div class="scroll"><div id="tree"></div></div>
+</section>
+
+<!-- コレクション -->
+<section id="shelf" class="panel" hidden>
+  <header><h2>🏆 激辛コレクション</h2><label>台 <select id="standSel"></select></label><button data-close>✕ 閉じる</button></header>
+  <div class="scroll">
+    <p>台を選んでから、下の激辛を押すと飾れます。<b>飾っている間だけ効果が出ます。</b></p>
+    <div id="slots"></div>
+    <div id="inventory"></div>
   </div>
 </section>
 
-<div id="toast" hidden></div>
+<!-- メニュー -->
+<section id="menu" class="screen" hidden>
+  <div class="card">
+    <h2>休憩中</h2>
+    <button data-close>仕事に戻る</button>
+    <div id="roomRow" hidden><button id="roomCode" class="sub"></button></div>
+    <button id="mute" class="sub"></button>
+    <button id="quit" class="sub">タイトルへ（自動で保存）</button>
+  </div>
+</section>
 
 <!-- 発見 -->
 <section id="found" class="screen" hidden>
@@ -68,23 +105,7 @@
     <p id="foundHeat"></p>
     <p id="foundDesc"></p>
     <p class="fx" id="foundFx"></p>
-    <div class="row">
-      <button id="foundNext">つづける</button>
-      <button id="foundShelf" class="sub">飾りに行く</button>
-    </div>
-  </div>
-</section>
-
-<!-- 飾り棚 -->
-<section id="shelf" hidden>
-  <div id="shelfTop">
-    <button id="shelfBack">← もどる</button>
-    <label>台 <select id="standSel"></select></label>
-    <label>壁 <select id="wallSel"></select></label>
-  </div>
-  <div id="shelfPanel">
-    <p id="shelfHint"></p>
-    <div id="inventory"></div>
+    <button data-close>仕事に戻る</button>
   </div>
 </section>
 

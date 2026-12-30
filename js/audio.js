@@ -50,6 +50,16 @@ export const sfx = {
     [523, 659, 784, 1047, 1319].forEach((f, i) => tone(t + i * 0.09, f, 0.4, 0.2));
     burst(t, 700, 0.5, 0.4, 'lowpass');
   },
+  coin() {
+    if (save.mute) return;
+    const t = ac().currentTime;
+    tone(t, 988, 0.08, 0.12, 'square'); tone(t + 0.07, 1319, 0.25, 0.12, 'square');
+  },
+  place() {
+    if (save.mute) return;
+    const t = ac().currentTime;
+    burst(t, 900, 0.12, 0.5, 'lowpass'); tone(t, 220, 0.12, 0.15, 'square');
+  },
   skill() {
     if (save.mute) return;
     const t = ac().currentTime;

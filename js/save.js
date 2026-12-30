@@ -2,7 +2,7 @@
 import { SLOTS } from './data.js';
 
 const KEY = 'find-extremely-spicy';
-const base = () => ({ count: {}, slots: Array(SLOTS).fill(null), stand: 'plate', wall: '#6b2a1d', mute: false });
+const base = () => ({ count: {}, slots: Array(SLOTS).fill(null), stand: 'plate', mute: false });
 
 export const save = (() => {
   try { return { ...base(), ...JSON.parse(localStorage.getItem(KEY) || '{}') }; }
