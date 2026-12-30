@@ -183,3 +183,13 @@ input:not([type=checkbox]){font:inherit;font-size:16px;padding:8px 12px;border-r
 .tabs{flex-wrap:wrap}
 .tabs button{flex:1 1 28%;font-size:13px}
 #officeBody button.seed{white-space:pre-line;text-align:left;font-size:12px;font-weight:normal}
+/* 物語の会話 */
+#story{justify-content:flex-end;background:linear-gradient(transparent 30%,rgba(8,6,5,.85))}
+#storyBox{width:100%;max-width:620px;text-align:left;display:flex;flex-direction:column;gap:8px;background:rgba(20,16,15,.96);border:1px solid rgba(255,179,71,.7);border-radius:16px;padding:16px 18px;box-shadow:var(--shadow);animation:pop .18s ease-out}
+#storyChapter{color:var(--accent);font-weight:bold}
+#storyName{font-size:15px;color:#ffd95a}
+#storyText{white-space:pre-line;line-height:1.9;font-size:15px;min-height:5.7em}
+#storyNav{justify-content:flex-end}
+#storyChoices{display:flex;flex-direction:column;gap:8px}
+#storyChoices span{display:block;font-size:11px;font-weight:normal;opacity:.85}
+@media (max-height:500px){#storyText{font-size:13px;line-height:1.6;min-height:0}#storyBox{padding:10px 14px}}

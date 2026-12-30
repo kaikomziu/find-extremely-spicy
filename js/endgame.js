@@ -1,6 +1,7 @@
 // 結末のあとに遊ぶ3つの要素：注文と評判、研究所、暴走ポテチ。状態は全員で共有する
 import { byId } from './data.js';
 import { extraCommand } from './extra.js';
+import { newStory, storyCommand, storyTick } from './story.js';
 
 export const RANKS = [
   { fame: 0, name: '町の工場' }, { fame: 10, name: '評判の工場' }, { fame: 30, name: '人気ブランド' },
@@ -22,7 +23,7 @@ export const newEnd = () => ({
   fame: 0, orders: [], nextOrder: 1, filled: 0,
   recipes: [], active: -1,
   boss: { active: false, level: 0, hp: 0, max: 0, x: 0, z: -5, tx: 0, tz: -5, time: 0, rest: 0 },
-  farm: { plots: [null, null, null, null], grown: {} }, trophies: {},
+  farm: { plots: [null, null, null, null], grown: {} }, trophies: {}, story: newStory(),
 });
 
 export const activeRecipe = sim => sim.end.recipes[sim.end.active] ?? null;
@@ -81,6 +82,9 @@ export function endCommand(sim, pid, c) {
     case 'plant': case 'harvest': case 'claim':
       extraCommand(sim, c);
       break;
+    case 'story':
+      storyCommand(sim, c);
+      break;
     case 'skip': {
       const i = e.orders.findIndex(o => o.id === c.id);
       if (i >= 0) e.orders.splice(i, 1);
@@ -136,6 +140,7 @@ export function endTick(sim, dt) {
   const e = sim.end;
   for (const p of Object.values(sim.players)) if (p.throwWait > 0) p.throwWait -= dt;
   for (let i = e.orders.length - 1; i >= 0; i--) if ((e.orders[i].left -= dt) <= 0) e.orders.splice(i, 1);
+  storyTick(sim);
   while (e.orders.length < 3 + sim.lv('desk')) e.orders.push(makeOrder(sim));
 
   const b = e.boss;

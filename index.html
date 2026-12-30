@@ -61,7 +61,7 @@
     <div class="bar"><i id="carryBar"></i></div>
     <div id="info"></div>
   </div>
-  <div id="task" hidden><b>👣 次にやること<button id="taskClose" aria-label="案内を消す">✕</button></b><p id="taskText"></p></div>
+  <div id="task" hidden><b><span id="taskHead">👣 次にやること</span><button id="taskClose" aria-label="案内を消す">✕</button></b><p id="taskText"></p></div>
   </div>
   <div id="quest" hidden></div>
   <div id="sensor" hidden>
@@ -71,7 +71,7 @@
   <div id="topRight">
     <button id="techBtn">🌳 技術<kbd>T</kbd></button>
     <button id="buildBtn" hidden>🔧 建築<kbd>B</kbd></button>
-    <button id="inviteBtn" hidden>🔗 招待</button><button id="officeBtn" hidden>🏢 事務所</button><button id="fsBtn" class="fsButton" aria-label="全画面">⛶</button><button id="menuBtn">☰</button>
+    <button id="inviteBtn" hidden>🔗 招待</button><button id="storyBtn" hidden aria-label="物語を読み返す">📖</button><button id="officeBtn" hidden>🏢 事務所</button><button id="fsBtn" class="fsButton" aria-label="全画面">⛶</button><button id="menuBtn">☰</button>
   </div>
   <div id="cross"></div>
   <div id="prompt"></div>
@@ -143,6 +143,20 @@
     <small id="guideNum"></small>
     <div class="row"><button id="guidePrev">◀ もどる</button><button id="guideNext" class="primary">次へ ▶</button></div>
     <button data-close>閉じる</button>
+  </div>
+</section>
+
+<section id="story" class="screen" hidden>
+  <div id="storyBox">
+    <small id="storyChapter"></small>
+    <b id="storyName"></b>
+    <p id="storyText"></p>
+    <div id="storyChoices" hidden>
+      <button id="chooseShare" class="primary">🌍 世界に配る<span>すべての売値がずっと1.5倍</span></button>
+      <button id="chooseSeal">🔒 蔵に封じる<span>畑の育ちがずっと2倍</span></button>
+      <button data-close class="sub">まだ決めない</button>
+    </div>
+    <div class="row" id="storyNav"><button id="storySkip" class="sub">とばす</button><button id="storyNext" class="primary">次へ ▶</button></div>
   </div>
 </section>
 

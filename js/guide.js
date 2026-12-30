@@ -1,5 +1,6 @@
 // 遊び方の案内。左上の「次にやること」と、新しい物が解放されたときの説明
-import { TECH, byId } from './data.js';
+import { TECH } from './data.js';
+import { storyStep } from './story.js';
 import { save, store } from './save.js';
 import { $ } from './ui.js';
 
@@ -13,15 +14,6 @@ const steps = touch => [
   { done: sim => sim.lv('arm'), text: '技術の「コンベア図面」→「掘削アーム」を解放して、自動化する' },
   { done: sim => [...sim.machines.values()].some(m => m.type === 'arm' || m.type === 'excavator'), text: '「🔧建築」で、山のすぐそばに掘削アームを置く' },
   { done: sim => sim.quest.open, text: '山を削り切り、激辛を全部回収すると…？' },
-];
-
-// 結末のあとの手順
-const endSteps = [
-  { done: sim => sim.end.filled, text: '「🏢事務所」の📦注文を見て、条件どおりに出荷して1件やりとげる' },
-  { done: sim => Object.keys(sim.end.farm.grown).length || sim.end.farm.plots.some(Boolean), text: '事務所の🌱畑で、品種を選んで植える' },
-  { done: sim => Object.keys(sim.end.farm.grown).length, text: '育ったら🌱畑で「収穫」する' },
-  { done: sim => sim.slots.some(id => id && byId(id)?.from), text: '収穫した品種を、飾り棚に飾る（棚に近づいて「使う」）' },
-  { done: sim => Object.keys(sim.end.trophies).length, text: '🏅品評会の条件を1つ満たして、トロフィーをもらう' },
 ];
 
 // 解放されたときの説明。quiet は、前から解放済みの人には自動で出さないもの
@@ -94,10 +86,18 @@ export function enterGuide(sim) {
 
 // 定期的に呼ぶ。busy は画面を開いているときや建築中。新しい説明があれば open() で出す
 export function updateGuide(sim, player, { below, busy, open }) {
-  const todo = sim.quest.done ? endSteps : sim.quest.open ? [] : list;
-  const step = below || save.guideOff ? undefined : todo.find(s => !s.done(sim, player));
-  $('task').hidden = !step;
-  if (step && $('taskText').textContent !== step.text) $('taskText').textContent = step.text;
+  // 結末のあとは、物語の今の目標を出す
+  const chapter = sim.quest.done ? storyStep(sim) : null;
+  const step = chapter ? { head: `📖 ${chapter.chapter}`, text: chapter.goal(sim) }
+    : sim.quest.open ? undefined : list.find(s => !s.done(sim, player));
+  $('task').hidden = !step || below || !!save.guideOff;
+  if (!step) return finish(sim, busy, open);
+  if ($('taskText').textContent !== step.text) $('taskText').textContent = step.text;
+  $('taskHead').textContent = step.head ?? '👣 次にやること';
+  finish(sim, busy, open);
+}
+
+function finish(sim, busy, open) {
   if (busy) return;
   const g = GUIDES.find(x => !seen()[x.id] && x.when(sim));
   if (!g) return;

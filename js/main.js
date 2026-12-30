@@ -14,6 +14,9 @@ import { TANKS, MILK_MAX } from './endgame.js';
 import { UNDER_Y, HATCH, EXIT, walkable, objective, memoText, spots, dropCore } from './quest.js';
 import { $, toast, hud, buildBar, techTree, resetTree, collection, foundCard, yen } from './ui.js';
 import { hostRoom, joinRoom, probeRooms, PUBLIC_ROOMS, MAX_PLAYERS } from './net.js';
+import { buildStory } from './view/storyview.js';
+import { storySpots } from './story.js';
+import { initStory, resetStory, showStory, updateStory, showChoice } from './storyui.js';
 import { initGuide, enterGuide, updateGuide, guideMenu } from './guide.js';
 
 const SAVE_KEY = 'find-spicy-factory';
@@ -49,6 +52,7 @@ const others = new Others(scene);
 const under = buildUnder(scene, touch, surface);
 camera.add(under.held);
 const bossView = buildBoss(surface);
+const storyProps = buildStory(surface);
 // 棚の飾りと研究所の味、どちらかにあれば効果が出る
 const fxOn = id => sim.hasFx(id) || (id === 'mala' && !!sim.lv('radar'));   // 全域レーダーは矢印がいつも出る
 const milkMax = () => MILK_MAX + sim.lv('bottle') * 3;
@@ -85,7 +89,7 @@ let buildDir = 0;
 let buildList = [];
 let barKey = '';
 let ghost = null;
-let aim = { pile: null, tile: null, spicy: null, shelf: false, spot: null };
+let aim = { pile: null, tile: null, spicy: null, shelf: false, spot: null, story: null };
 let holding = false;
 let below = false;            // 地下にいるか
 let milk = 0, safe = 0;       // 持っている牛乳と、ぶつかられない時間
@@ -139,7 +143,7 @@ addEventListener('pagehide', () => { saveFactory(); net?.close(); });
 document.addEventListener('visibilitychange', saveFactory);
 
 // ---- 画面 ----
-const panels = ['tech', 'shelf', 'menu', 'found', 'memo', 'ending', 'office', 'rooms', 'guide'];
+const panels = ['tech', 'shelf', 'menu', 'found', 'memo', 'ending', 'office', 'rooms', 'guide', 'story'];
 const panelOpen = () => panels.some(id => !$(id).hidden);
 function openPanel(id) {
   closePanels();
@@ -207,6 +211,7 @@ function enter() {
   resetViews();
   cmd({ c: 'bring', col: save.count });
   enterGuide(sim);
+  resetStory();
   $('inviteBtn').hidden = !net;
   if (!touch) lock();
 }
@@ -242,6 +247,7 @@ function leave(message) {
 
 // ---- 出来事 ----
 function onEvent(e) {
+  if (e.e === 'story') { sfx.found(); if (e.reward) toast(`📖 章が進んだ！ +${yen(e.reward)}`); return; }
   if (e.e === 'harvest') return harvested(e);
   if (e.e === 'trophy') return trophy(e);
   const mine = e.to === undefined || e.to === myId;
@@ -408,6 +414,15 @@ function updateAim() {
   }
   const toShelf = SHELF_POS.clone().sub(camera.position);
   aim.shelf = toShelf.length() < 3.2 && toShelf.normalize().dot(ray.direction) > 0.7;
+  // 物語の仕掛け。近くて、そちらを向いているものを選ぶ
+  aim.story = null;
+  let close = 0.8;
+  for (const s of storySpots(sim)) {
+    const p = new THREE.Vector3(s.x, s.y, s.z);
+    if (p.distanceTo(camera.position) > 3.4) continue;
+    const d = ray.distanceToPoint(p);
+    if (d < close) { close = d; aim.story = s; }
+  }
 }
 
 function nearShipper() {
@@ -421,6 +436,7 @@ function nearShipper() {
 // 左クリック（掴むボタン）を押している間
 function act(first) {
   if (below) { if (first && aim.spot) interact(aim.spot); return; }
+  if (aim.story) { if (first) storyUse(aim.story); return; }
   if (sim.end.boss.active) {
     if (first && nearTank() && milk < milkMax()) return fillMilk();
     if (milk > 0 && !build) { if (first) throwMilk(); return; }
@@ -462,8 +478,13 @@ function removeAim() {
   else if (m) { cmd({ c: 'remove', ...aim.tile }); sfx.place(); }
 }
 
+function storyUse(s) {
+  if (s.kind === 'choose') showChoice(() => openPanel('story'));
+  else cmd({ c: 'end', a: 'story', kind: s.kind, i: s.i });
+}
 function use() {
   if (below) { if (aim.spot) interact(aim.spot); return; }
+  if (aim.story) return storyUse(aim.story);
   if (nearTank()) fillMilk();
   else if (nearHatch()) goBelow(true);
   else if (aim.shelf) openPanel('shelf');
@@ -576,6 +597,10 @@ $('techBtn').onclick = () => openPanel('tech');
 $('officeBtn').onclick = () => openPanel('office');
 $('menuBtn').onclick = () => openPanel('menu');
 initGuide(touch);
+initStory(() => { closePanels(); if (!touch && playing) lock(); });
+$('chooseShare').onclick = () => { cmd({ c: 'end', a: 'story', kind: 'choose', v: 'share' }); closePanels(); };
+$('chooseSeal').onclick = () => { cmd({ c: 'end', a: 'story', kind: 'choose', v: 'seal' }); closePanels(); };
+$('storyBtn').onclick = () => { openPanel('story'); showStory(sim); };
 $('help').onclick = () => { openPanel('guide'); guideMenu(sim); };
 $('rotBtn').onclick = () => { buildDir = (buildDir + 1) % 4; };
 $('delBtn').onclick = removeAim;
@@ -994,6 +1019,7 @@ function armTrouble() {
 function prompt() {
   let text = '';
   if (below) text = aim.spot ? `${touch ? '掴む' : 'クリック'}：${aim.spot.text}` : '';
+  else if (aim.story) text = `${touch ? '使う' : 'E'}：${aim.story.text}`;
   else if (nearTank() && milk < milkMax()) text = `${touch ? '使う' : 'E'}：牛乳を持つ`;
   else if (sim.end.boss.active && milk > 0) text = `${touch ? '掴む' : 'クリック'}：牛乳を投げる（残り ${milk}）`;
   else if (nearHatch()) text = `${touch ? '使う' : 'E'}：地下へ降りる`;
@@ -1096,6 +1122,8 @@ renderer.setAnimationLoop(() => {
         ? `👹 暴走ポテチ Lv${boss.level + 1}　体力 ${Math.ceil(boss.hp)}/${boss.max}　残り ${Math.ceil(boss.time)}秒　🥛${milk}`
         : objective(sim.quest);
       $('officeBtn').hidden = !sim.quest.done;
+      $('storyBtn').hidden = !sim.quest.done;
+      updateStory(sim, { busy: panelOpen() || !!build || boss.active || below, open: () => openPanel('story') });
       updateGuide(sim, sim.player(myId), { below, busy: panelOpen() || !!build || boss.active, open: () => openPanel('guide') });
       if (!$('office').hidden) drawOffice();
       if (below) { $('sensor').hidden = $('buildBtn').hidden = $('next').hidden = true; }
@@ -1106,6 +1134,7 @@ renderer.setAnimationLoop(() => {
     }
   }
   pillar.visible = playing && (pillarLeft -= dt) > 0;
+  storyProps.update(sim, time);
   surface.visible = !below;
   under.root.visible = below;
   if (below) pillar.visible = arrow.visible = false;

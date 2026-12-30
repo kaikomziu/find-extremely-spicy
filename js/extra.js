@@ -3,7 +3,7 @@ import { SPICY, byId } from './data.js';
 
 export const HYBRIDS = SPICY.filter(s => s.from);
 export const plotCount = sim => 1 + sim.lv('plots');
-export const growSpeed = sim => (sim.hasFx('dawn') ? 2 : 1) / (1 - sim.lv('soil') * 0.15);
+export const growSpeed = sim => (sim.hasFx('dawn') ? 2 : 1) * (sim.end.story.choice === 'seal' ? 2 : 1) / (1 - sim.lv('soil') * 0.15);
 export const canPlant = (sim, s) => s.from.every(id => sim.col[id]);
 
 const hybridOwned = sim => sim.slots.filter(id => id && byId(id)?.from).length;
