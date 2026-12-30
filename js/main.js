@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { VERSION, TECH, MACHINES, byId } from './data.js';
-import { save, store, has } from './save.js';
+import { save, store } from './save.js';
 import { sfx } from './audio.js';
 import { Sim, cellAt, cellX, cellZ, ROOM, LAYER } from './sim.js';
 import { buildWorld, SHELF_POS } from './view/world.js';
@@ -13,9 +13,11 @@ import { office, resetOffice } from './endui.js';
 import { TANKS, MILK_MAX } from './endgame.js';
 import { UNDER_Y, HATCH, EXIT, walkable, objective, memoText, spots, dropCore } from './quest.js';
 import { $, toast, hud, buildBar, techTree, resetTree, collection, foundCard, yen } from './ui.js';
-import { hostRoom, joinRoom } from './net.js';
+import { hostRoom, joinRoom, PUBLIC_ROOMS } from './net.js';
 
 const SAVE_KEY = 'find-spicy-factory';
+const PUBLIC_KEY = 'find-spicy-public';       // おまかせ部屋の工場は、自分の工場とは別に保存する
+let publicRoom = false;
 const PLAYER_COLORS = ['#ff5a3c', '#3cb4ff', '#6be05a', '#ffd23a', '#d46bff', '#ff8fc4'];
 const touch = matchMedia('(pointer: coarse)').matches;
 const canvas = $('view');
@@ -47,7 +49,7 @@ const under = buildUnder(scene, touch, surface);
 camera.add(under.held);
 const bossView = buildBoss(surface);
 // 棚の飾りと研究所の味、どちらかにあれば効果が出る
-const fxOn = id => has(id) || sim.recipeFx().includes(id);
+const fxOn = id => sim.hasFx(id);
 under.held.position.set(0, -0.22, -0.55);
 
 const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.09, 4), new THREE.MeshBasicMaterial({ color: 0xd14bff, depthTest: false }));
@@ -99,27 +101,39 @@ function cmd(c) {
   if (isGuest()) net.send({ t: 'cmd', c });
   else sim.command(myId, c);
 }
-const sendFx = () => cmd({ c: 'fx', fx: save.slots.filter(Boolean) });
 
 // ---- 保存 ----
 const hasSave = () => !!localStorage.getItem(SAVE_KEY);
 function saveFactory() {
   if (!playing || isGuest()) return;
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(sim.serialize())); }
+  try {
+    localStorage.setItem(publicRoom ? PUBLIC_KEY : SAVE_KEY, JSON.stringify(sim.serialize()));
+    // 自分の工場の棚の並びは、次の新しい工場にも引き継ぐ
+    if (!publicRoom) { save.slots = [...sim.slots]; save.stand = sim.stand; store(); }
+  }
   catch (e) { console.warn('工場を保存できませんでした', e); }
 }
 function loadFactory() {
-  const text = localStorage.getItem(SAVE_KEY);
-  if (!text) return new Sim();
+  const text = localStorage.getItem(publicRoom ? PUBLIC_KEY : SAVE_KEY);
+  if (!text) return withMyShelf(new Sim());
   try {
-    const loaded = new Sim(JSON.parse(text));
+    const data = JSON.parse(text);
+    const loaded = new Sim(data);
+    if (!data.slots) withMyShelf(loaded);      // 前の版の保存は、自分の棚を引き継ぐ
     loaded.quest.holder = null;           // 脱出の途中で閉じたら、始祖は台座に戻る
     loaded.end.boss.active = false;
     return loaded;
   }
-  catch (e) { console.warn('保存データを読めませんでした', e); return new Sim(); }
+  catch (e) { console.warn('保存データを読めませんでした', e); return withMyShelf(new Sim()); }
 }
-addEventListener('pagehide', saveFactory);
+function withMyShelf(s) {
+  s.slots = save.slots.map(id => (byId(id) ? id : null));
+  s.stand = save.stand;
+  for (const [id, n] of Object.entries(save.count)) s.col[id] = n;
+  return s;
+}
+// タブを閉じるときは、相手にすぐ分かるように切る
+addEventListener('pagehide', () => { saveFactory(); net?.close(); });
 document.addEventListener('visibilitychange', saveFactory);
 
 // ---- 画面 ----
@@ -132,7 +146,7 @@ function openPanel(id) {
   keys.clear();
   if (document.pointerLockElement) document.exitPointerLock();
   if (id === 'tech') { resetTree(); techTree(sim, buyTech); }
-  if (id === 'shelf') collection(sendFx);
+  if (id === 'shelf') drawShelf();
   if (id === 'office') { resetOffice(); drawOffice(); }
   if (id === 'menu') {
     $('roomRow').hidden = !net;
@@ -141,7 +155,12 @@ function openPanel(id) {
 }
 function closePanels() { for (const id of panels) $(id).hidden = true; }
 const buyTech = id => cmd({ c: 'buy', id });
-const drawOffice = () => office(sim, Object.keys(save.count), c => cmd({ c: 'end', ...c }), () => {
+let shelfKey = '';
+function drawShelf() {
+  shelfKey = JSON.stringify([sim.slots, sim.col, sim.stand]);
+  collection(sim, cmd);
+}
+const drawOffice = () => office(sim, Object.keys(sim.col), c => cmd({ c: 'end', ...c }), () => {
   cmd({ c: 'end', a: 'boss' });
   closePanels();
 });
@@ -184,13 +203,15 @@ function enter() {
   pos.set((Math.random() - 0.5) * (net ? 3 : 0), 0, 7);
   yaw = 0; pitch = -0.12;
   resetViews();
-  sendFx();
+  cmd({ c: 'bring', col: save.count });
+  $('inviteBtn').hidden = !net;
   if (!touch) lock();
 }
 
 function resetViews() {
   pileView.version = machineView.version = -1;
   pileView.last.fill(-1);
+  pileView.syncSpicy({ spicy: [] }, 0, false);      // 前の工場の激辛の見た目を残さない
   sent.pileVersion = -1;
   sent.queue = [];
 }
@@ -199,6 +220,8 @@ function leave(message) {
   saveFactory();
   net?.close();
   net = null;
+  publicRoom = false;
+  heard.clear();
   playing = false;
   below = false;
   myId = 'me';
@@ -238,22 +261,20 @@ function onEvent(e) {
 
 function found(type, by) {
   sfx.found();
+  // みんなで見つけたことにして、全員の図鑑に残す（棚は工場の中身が飾る）
+  save.count[type.id] = (save.count[type.id] || 0) + 1;
+  store();
   if (by !== myId && by !== null) {
     toast(`${roster.find(p => p.id === by)?.name ?? 'だれか'} が ${type.name} を見つけた！`);
     return;
   }
-  save.count[type.id] = (save.count[type.id] || 0) + 1;
-  const empty = save.slots.indexOf(null);
-  const auto = empty >= 0 && !has(type.id);
-  if (auto) { save.slots[empty] = type.id; sendFx(); }
-  store();
   $('burn').classList.remove('on');
   void $('burn').offsetWidth;
   $('burn').classList.add('on');
   // スキャナーの回収は作業の邪魔をしないように小さく知らせる
   if (by === null) { toast(`📡 スキャナーが ${type.name} を回収した！`); return; }
   openPanel('found');
-  foundCard(type, auto ? '（棚に飾ったので効果発動中）' : has(type.id) ? '（効果発動中）' : '（棚に飾ると発動）');
+  foundCard(type, sim.slots.includes(type.id) ? '（棚に飾ってあるので効果発動中）' : '（棚に飾ると発動）');
 }
 
 // ---- 暴走ポテチ ----
@@ -328,7 +349,7 @@ function interact(spot) {
 function ending() {
   if (below) goBelow(false);
   const t = sim.quest.clearTime;
-  $('endStats').textContent = `クリア時間　${Math.floor(t / 3600)}時間${Math.floor((t % 3600) / 60)}分${t % 60}秒\n売った枚数　${sim.stats.sold.toLocaleString()}枚\n総売上　${yen(sim.stats.earned)}\n集めた激辛　${Object.keys(save.count).length}種`;
+  $('endStats').textContent = `クリア時間　${Math.floor(t / 3600)}時間${Math.floor((t % 3600) / 60)}分${t % 60}秒\n売った枚数　${sim.stats.sold.toLocaleString()}枚\n総売上　${yen(sim.stats.earned)}\n集めた激辛　${Object.keys(sim.col).length}種`;
   openPanel('ending');
   sfx.found();
 }
@@ -543,14 +564,31 @@ for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => { c
 $('quit').onclick = () => leave();
 const muteLabel = () => { $('mute').textContent = save.mute ? '🔇 音を出す' : '🔊 音を消す'; };
 $('mute').onclick = () => { save.mute = !save.mute; store(); muteLabel(); };
-$('roomCode').onclick = () => {
+// 招待：スマホは共有の画面、ほかはリンクをコピー
+function invite() {
   const url = `${location.origin}${location.pathname}?room=${net.code}`;
-  navigator.clipboard?.writeText(url).then(() => toast('招待リンクをコピーしました'), () => toast(url));
-};
+  const copy = () => navigator.clipboard?.writeText(url).then(() => toast('招待リンクをコピーしました'), () => toast(url)) ?? toast(url);
+  if (navigator.share) navigator.share({ title: 'Find the Extremely spicy🔥', text: '一緒にポテチ工場で激辛を探そう', url }).catch(e => { if (e.name !== 'AbortError') copy(); });
+  else copy();
+}
+$('roomCode').onclick = $('inviteBtn').onclick = invite;
+$('quick').onclick = () => { if (isPhone) goFullscreen(); quickMatch(); };
 
 // ---- マルチプレイ（ホストが工場を動かし、みんなに配る） ----
+// 相手が消えても切断の知らせが来ないことがあるので、何も届かない時間で判断する
+const SILENCE = 12000;
+const heard = new Map();
+function checkSilence(now) {
+  if (!net) return;
+  if (!net.host) {
+    if (now - (heard.get('host') ?? now) > SILENCE) { heard.clear(); guestHandlers.onClose(); }
+    return;
+  }
+  for (const p of roster.slice(1)) if (now - (heard.get(p.id) ?? now) > SILENCE) { heard.delete(p.id); net.kick(p.id); }
+}
 const hostHandlers = {
   onData(id, msg) {
+    heard.set(id, performance.now());
     if (msg?.t === 'hello' && !roster.some(p => p.id === id)) {
       const color = PLAYER_COLORS.find(c => !roster.some(p => p.color === c)) ?? '#fff';
       roster.push({ id, name: cleanName(msg.name), color, x: 0, y: 0, z: 7, yaw: 0 });
@@ -573,6 +611,7 @@ const hostHandlers = {
 };
 const guestHandlers = {
   onData(msg) {
+    heard.set('host', performance.now());
     if (msg.t === 'full') leave('部屋が満員です');
     else if (msg.t === 'init') {
       myId = msg.you;
@@ -589,25 +628,94 @@ const guestHandlers = {
       msg.events.forEach(onEvent);
     }
   },
-  onClose() { leave('ホストとの接続が切れました'); },
+  onClose() {
+    if (!publicRoom) return leave('ホストとの接続が切れました');
+    // 今の工場を持ったまま、次の部屋を探す（先に入り直した人がホストになる）
+    try { localStorage.setItem(PUBLIC_KEY, JSON.stringify(sim.serialize())); }
+    catch (e) { console.warn('工場を保存できませんでした', e); }
+    leave('ホストが抜けたので、入り直しています…');
+    setTimeout(() => { if (!playing) quickMatch(); }, 500 + Math.random() * 4000);
+  },
 };
 
 let connecting = false;
+const myName = () => cleanName($('name').value || `作業員${Math.floor(Math.random() * 90) + 10}`);
+
+// 公開の部屋に入ってみる。'ok'＝入れた、'full'＝満員、'none'＝部屋がない
+async function tryJoin(code) {
+  let settle;
+  const answer = new Promise(ok => { settle = ok; });
+  let joined = false, gone = false;
+  const handlers = {
+    onData(msg) {
+      if (gone) return;
+      if (!joined && msg.t === 'full') return settle('full');
+      guestHandlers.onData(msg);
+      if (msg.t === 'init') { joined = true; settle('ok'); }
+    },
+    onClose() { if (gone) return; if (joined) guestHandlers.onClose(); else settle('none'); },
+  };
+  let conn;
+  try { conn = await joinRoom(code, handlers); }
+  catch (e) { if (e.type === 'peer-unavailable') return 'none'; throw e; }
+  net = conn;
+  publicRoom = true;
+  conn.send({ t: 'hello', name: save.name });
+  const result = await Promise.race([answer, new Promise(ok => setTimeout(() => ok('none'), 8000))]);
+  if (result !== 'ok') { gone = true; conn.close(); net = null; publicRoom = false; }
+  return result;
+}
+
+// おまかせマルチ：空いている公開の部屋に入る。なければ自分が部屋を開く
+async function quickMatch() {
+  if (connecting || playing) return;
+  connecting = true;
+  save.name = myName();
+  store();
+  try {
+    for (const code of PUBLIC_ROOMS) {
+      $('netMsg').textContent = `部屋を探しています…（${code.slice(3)}）`;
+      let result = await tryJoin(code);
+      if (result === 'none') {
+        try {
+          net = await hostRoom(hostHandlers, code);
+          publicRoom = true;
+          roster = [{ id: myId, name: save.name, color: PLAYER_COLORS[0], x: 0, y: 0, z: 7, yaw: 0 }];
+          start(false);
+          toast('公開の部屋を開きました。だれかが来るのを待ちながら遊べます');
+          result = 'ok';
+        } catch (e) {
+          if (e.type !== 'unavailable-id') throw e;
+          result = await tryJoin(code);           // ちょうど同時にだれかが開いた
+        }
+      }
+      if (result === 'ok') { $('netMsg').textContent = ''; connecting = false; return; }
+    }
+    $('netMsg').textContent = 'どの部屋も満員です。少し待ってからもう一度押してください';
+  } catch (e) {
+    console.warn(e);
+    net = null;
+    publicRoom = false;
+    $('netMsg').textContent = e.message || '接続できませんでした';
+  }
+  connecting = false;
+}
+
 async function connect(asHost, fresh) {
   if (connecting) return;
   connecting = true;
   $('netMsg').textContent = '接続中…';
-  save.name = cleanName($('name').value);
+  save.name = myName();
   store();
   try {
     if (asHost) {
       net = await hostRoom(hostHandlers);
       roster = [{ id: myId, name: save.name, color: PLAYER_COLORS[0], x: 0, y: 0, z: 7, yaw: 0 }];
       start(fresh);
-      toast(`部屋コード ${net.code}。メニュー（☰）から招待リンクをコピーできます`);
+      toast(`部屋コード ${net.code}。上の「🔗 招待」で友だちを呼べます`);
     } else {
       const code = $('code').value.trim().toUpperCase();
-      if (code.length !== 5) throw new Error('部屋コード（5文字）を入れてください');
+      if (code.length < 4) throw new Error('部屋コード（5文字）を入れてください');
       net = await joinRoom(code, guestHandlers);
       net.send({ t: 'hello', name: save.name });
     }
@@ -678,6 +786,8 @@ setInterval(() => {
   let dt = Math.min(2, (now - lastTick) / 1000);
   lastTick = now;
   if (!playing) return;
+  checkSilence(now);
+  if (!playing) return;
   if (isGuest()) {
     // 参加者はベルトの見た目だけ先に進める
     for (const m of sim.machines.values()) for (const it of m.items) it.p = Math.min(1, it.p + sim.beltSpeed() * dt);
@@ -721,7 +831,7 @@ function move(dt) {
   const len = Math.hypot(f, r);
   if (len < 0.1) return false;
   if (len > 1) { f /= len; r /= len; }
-  let speed = sim.walkSpeed([...save.slots, ...sim.recipeFx()]) * (keys.has('ShiftLeft') ? 1.35 : 1);
+  let speed = sim.walkSpeed([...sim.slots, ...sim.recipeFx()]) * (keys.has('ShiftLeft') ? 1.35 : 1);
   if (below) speed = Math.min(speed, 4.5);
   if (sim.heightAt(pos.x, pos.z) > 0.3) speed *= 0.6;           // 山の上は歩きにくい
   const dx = (-Math.sin(yaw) * f + Math.cos(yaw) * r) * speed * dt;
@@ -838,7 +948,7 @@ renderer.setAnimationLoop(() => {
   xrayLeft -= dt;
   pileView.syncSpicy(sim, time, xrayLeft > 0);
   machineView.update(sim, time, dt);
-  world.updateShelf(save.slots, save.stand, time);
+  world.updateShelf(playing ? sim.slots : save.slots, playing ? sim.stand : save.stand, time);
   under.update(sim, time);
   bossView.update(sim, time, dt);
   if (playing) bossContact(dt);
@@ -883,6 +993,8 @@ renderer.setAnimationLoop(() => {
       if (!$('office').hidden) drawOffice();
       if (below) { $('sensor').hidden = $('buildBtn').hidden = $('next').hidden = true; }
       if (!$('tech').hidden) techTree(sim, buyTech);
+      // ほかの人が棚を変えたら、開いている画面も直す
+      if (!$('shelf').hidden && shelfKey !== JSON.stringify([sim.slots, sim.col, sim.stand])) drawShelf();
       if (build) refreshBar();
     }
   }
@@ -905,7 +1017,7 @@ if (invited) {
   $('multi').checked = true;
   $('multiBox').hidden = false;
   $('code').value = invited.toUpperCase().slice(0, 5);
-  $('netMsg').textContent = '名前を入れて「参加する」を押してください';
+  $('netMsg').textContent = '「参加する」を押すと入れます';
 }
 
 // 動作確認用（手元のサーバーのときだけ）

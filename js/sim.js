@@ -1,5 +1,5 @@
 // ゲームの中身（描画なし）。一人のときもマルチのホストも、これを進めるだけ
-import { SPICY, TECH, MACHINES } from './data.js';
+import { SPICY, TECH, MACHINES, SLOTS, STANDS } from './data.js';
 import { newQuest, questCommand, questTick, HATCH } from './quest.js';
 import { newEnd, endCommand, endTick, onShip, activeRecipe, rankMul } from './endgame.js';
 
@@ -36,6 +36,9 @@ export class Sim {
     this.machineVersion = 0;
     this.quest = newQuest();
     this.end = newEnd();
+    this.slots = Array(SLOTS).fill(null);     // 飾り棚（部屋の全員で共有）
+    this.col = {};                            // 見つけた激辛と枚数（部屋の全員で共有）
+    this.stand = 'plate';
     this.pileStart = 117000;
     this.checkWait = 0;
     this.nextId = 1;
@@ -50,15 +53,21 @@ export class Sim {
   player(id) { return (this.players[id] ??= { carry: 0, value: 0, wait: 0, fx: [] }); }
   // 研究所で作った味を使っている間は、材料2つの効果が全員に出る
   recipeFx() { const r = activeRecipe(this); return r ? [r.x, r.y] : []; }
-  hasFx(p, fx) { return p.fx.includes(fx) || this.recipeFx().includes(fx); }
-  hostHas(fx) { return this.hasFx(this.player(this.hostId), fx); }
+  hasFx(fx) { return this.slots.includes(fx) || this.recipeFx().includes(fx); }
+
+  // 見つけた激辛を図鑑に加え、棚が空いていれば飾る
+  addFound(type) {
+    this.col[type] = (this.col[type] || 0) + 1;
+    const empty = this.slots.indexOf(null);
+    if (empty >= 0 && !this.slots.includes(type)) this.slots[empty] = type;
+  }
 
   // ---- 能力値 ----
   grabAmount(p) {
     let n = 6 + this.lv('hand') * 4 + this.lv('tongs') * 20;
     if (this.lv('scoop')) n *= 2;
     if (this.lv('vacuum')) n *= 3;
-    return Math.round(n * (this.hasFx(p, 'habanero') ? 1.5 : 1));
+    return Math.round(n * (this.hasFx('habanero') ? 1.5 : 1));
   }
   grabDelay() { return Math.max(0.12, 0.55 * Math.pow(0.88, this.lv('quick'))) * (this.lv('vacuum') ? 0.6 : 1); }
   reach() { return 2.6 + this.lv('tongs') * 0.7 + this.lv('scoop') * 0.4; }
@@ -70,9 +79,9 @@ export class Sim {
   walkSpeed(fx) { return 3.4 * (1 + this.lv('walk') * 0.08) * (fx.includes('sansho') ? 1.25 : 1); }
   priceMul() {
     return (1 + this.lv('price') * 0.1) * (1 + this.lv('brand') * 0.25) * (1 + this.lv('export') * 0.5)
-      * Math.pow(1.6, this.tier) * (this.hostHas('gold') ? 1.25 : 1) * rankMul(this.end.fame);
+      * Math.pow(1.6, this.tier) * (this.hasFx('gold') ? 1.25 : 1) * rankMul(this.end.fame);
   }
-  beltSpeed() { return (0.8 + this.lv('motor') * 0.3) * (this.hostHas('bluefire') ? 1.2 : 1); }
+  beltSpeed() { return (0.8 + this.lv('motor') * 0.3) * (this.hasFx('bluefire') ? 1.2 : 1); }
   armRange(type) { return (type === 'excavator' ? 4.5 : 1.9) + this.lv('armreach') * 0.6; }
   armPeriod(type) { return (type === 'excavator' ? 0.7 : 2.2) * Math.pow(0.88, this.lv('armspd')); }
   armAmount(type) { return (type === 'excavator' ? 60 : 12) + this.lv('armload') * (type === 'excavator' ? 15 : 5); }
@@ -203,8 +212,22 @@ export class Sim {
     const p = this.player(pid);
     const int = Number.isInteger;
     switch (c?.c) {
-      case 'fx':
-        if (Array.isArray(c.fx)) p.fx = c.fx.slice(0, 6).map(String);
+      // 参加した人が持っている図鑑を合わせる
+      case 'bring':
+        for (const s of SPICY) {
+          const n = Math.floor(Number(c.col?.[s.id]));
+          if (n > 0) this.col[s.id] = Math.max(this.col[s.id] || 0, Math.min(n, 9999));
+        }
+        break;
+      case 'shelf': {
+        if (!int(c.slot) || c.slot < 0 || c.slot >= SLOTS || (c.id !== null && !this.col[c.id])) break;
+        const at = this.slots.indexOf(c.id);
+        if (c.id !== null && at >= 0) this.slots[at] = null;
+        this.slots[c.slot] = c.id;
+        break;
+      }
+      case 'stand':
+        if (STANDS[c.v]) this.stand = c.v;
         break;
       case 'grab': {
         if (!int(c.cell) || c.cell < 0 || c.cell >= this.h.length || p.wait > 0) break;
@@ -235,6 +258,7 @@ export class Sim {
         this.settle([s.cell]);
         this.pileVersion++;
         this.stats.found++;
+        this.addFound(s.type);
         this.events.push({ e: 'found', type: s.type, by: pid });
         break;
       }
@@ -270,7 +294,7 @@ export class Sim {
         break;
       }
       case 'boom': {
-        if (!this.hasFx(p, 'jolokia') || p.boom > 0 || !int(c.cell)) break;
+        if (!this.hasFx('jolokia') || p.boom > 0 || !int(c.cell)) break;
         if (this.take(c.cell, 260, 7)) { p.boom = 30; this.events.push({ e: 'boom' }); }
         break;
       }
@@ -342,7 +366,7 @@ export class Sim {
 
   tickArm(m, dt) {
     m.timer += dt;
-    const period = this.armPeriod(m.type) / (this.hostHas('bluefire') ? 1.2 : 1);
+    const period = this.armPeriod(m.type) / (this.hasFx('bluefire') ? 1.2 : 1);
     if (m.timer < period || m.items.length) return;
     m.timer = 0;
     const x = m.x + 0.5, z = m.z + 0.5, range = this.armRange(m.type);
@@ -415,6 +439,7 @@ export class Sim {
     if (m.type === 'scanner' && it.k === 'spicy') {
       m.items.shift();
       this.stats.found++;
+      this.addFound(it.type);
       this.events.push({ e: 'found', type: it.type, by: null });
       return;
     }
@@ -456,7 +481,7 @@ export class Sim {
   serialize(withPile = true) {
     return {
       money: this.money, tier: this.tier, tech: this.tech, stats: this.stats, nextId: this.nextId,
-      h: withPile ? this.h : undefined, spicy: this.spicy, mv: this.machineVersion, quest: this.quest, end: this.end, pileStart: this.pileStart,
+      h: withPile ? this.h : undefined, spicy: this.spicy, mv: this.machineVersion, quest: this.quest, end: this.end, slots: this.slots, col: this.col, stand: this.stand, pileStart: this.pileStart,
       machines: [...this.machines.values()],
     };
   }
@@ -469,6 +494,9 @@ export class Sim {
     this.nextId = d.nextId;
     this.quest = { ...newQuest(), ...d.quest };
     this.end = { ...newEnd(), ...d.end };
+    if (d.slots) this.slots = [...d.slots];
+    this.col = { ...d.col };
+    this.stand = d.stand ?? 'plate';
     this.pileStart = d.pileStart ?? 117000;
     this.spicy = d.spicy.map(s => ({ ...s }));
     if (d.h) { this.h = [...d.h]; this.pileVersion++; }

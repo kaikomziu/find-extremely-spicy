@@ -2,6 +2,7 @@
 const PREFIX = 'find-spicy-v1-';
 const CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const MAX_PLAYERS = 6;
+export const PUBLIC_ROOMS = Array.from({ length: 8 }, (_, i) => `PUB${i + 1}`);
 
 const newCode = () => Array.from({ length: 5 }, () => CHARS[Math.floor(Math.random() * CHARS.length)]).join('');
 
@@ -9,15 +10,22 @@ function openPeer(id) {
   return new Promise((ok, ng) => {
     if (!window.Peer) return ng(new Error('通信ライブラリを読み込めませんでした'));
     const peer = id ? new window.Peer(id) : new window.Peer();
+    let opened = false;
     const timer = setTimeout(() => { peer.destroy(); ng(new Error('接続がタイムアウトしました')); }, 12000);
-    peer.on('open', () => { clearTimeout(timer); ok(peer); });
-    peer.on('error', e => { clearTimeout(timer); peer.destroy(); ng(e); });
+    peer.on('open', () => { opened = true; clearTimeout(timer); ok(peer); });
+    // つながったあとの小さなエラーで部屋ごと閉じないようにする
+    peer.on('error', e => {
+      if (opened) return console.warn('通信エラー', e);
+      clearTimeout(timer);
+      peer.destroy();
+      ng(e);
+    });
   });
 }
 
 // 部屋を作る。onJoin / onData / onLeave はあとから差し込む
-export async function hostRoom(handlers) {
-  const code = newCode();
+// code を指定すると公開の部屋になる（使用中なら unavailable-id で失敗する）
+export async function hostRoom(handlers, code = newCode()) {
   const peer = await openPeer(PREFIX + code);
   const conns = new Map();
   peer.on('connection', conn => {
@@ -35,6 +43,8 @@ export async function hostRoom(handlers) {
   return {
     host: true, code,
     send: (id, msg) => conns.get(id)?.send(msg),
+    // 返事のない人を外す
+    kick: id => { conns.get(id)?.close(); if (conns.delete(id)) handlers.onLeave(id); },
     broadcast: (msg, except) => { for (const [id, c] of conns) if (id !== except) c.send(msg); },
     close: () => peer.destroy(),
   };

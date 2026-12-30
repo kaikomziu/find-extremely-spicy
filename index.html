@@ -28,10 +28,12 @@
     <button id="cont" class="big" hidden>▶ つづきから</button>
     <button id="new" class="big">🏭 はじめから</button>
   </div>
-  <label class="check"><input type="checkbox" id="multi"> 👥 みんなで工場を動かす（6人まで）</label>
+  <button id="quick" class="big">⚡ おまかせマルチ</button>
+  <small>だれでも入れる部屋に参加（名前はほかの人に見えます）</small>
+  <input id="name" maxlength="10" placeholder="なまえ（なくてもOK）" autocomplete="off">
+  <label class="check"><input type="checkbox" id="multi"> 👥 友だちと遊ぶ（6人まで）</label>
   <button id="fsTitle" class="fsButton sub">⛶ 全画面にする</button>
   <div id="multiBox" hidden>
-    <input id="name" maxlength="10" placeholder="なまえ" autocomplete="off">
     <div class="row">
       <input id="code" maxlength="5" placeholder="部屋コード" autocomplete="off" autocapitalize="characters">
       <button id="join">参加する</button>
@@ -59,7 +61,7 @@
   <div id="topRight">
     <button id="techBtn">🌳 技術<kbd>T</kbd></button>
     <button id="buildBtn" hidden>🔧 建築<kbd>B</kbd></button>
-    <button id="officeBtn" hidden>🏢 事務所</button><button id="fsBtn" class="fsButton" aria-label="全画面">⛶</button><button id="menuBtn">☰</button>
+    <button id="inviteBtn" hidden>🔗 招待</button><button id="officeBtn" hidden>🏢 事務所</button><button id="fsBtn" class="fsButton" aria-label="全画面">⛶</button><button id="menuBtn">☰</button>
   </div>
   <div id="cross"></div>
   <div id="prompt"></div>

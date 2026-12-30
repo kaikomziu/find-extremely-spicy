@@ -1,6 +1,5 @@
 // 画面の文字まわり（HUD・技術ツリー・建築バー・コレクション）
 import { SPICY, TECH, BRANCHES, MACHINES, STANDS, byId } from './data.js';
-import { save, store } from './save.js';
 import { CHIPS } from './sim.js';
 
 export const $ = id => document.getElementById(id);
@@ -96,44 +95,32 @@ export const resetTree = () => { treeKey = ''; };
 
 // ---- コレクション ----
 let selectedSlot = 0;
-export function collection(changed) {
+export function collection(sim, send) {
   const slots = $('slots');
   slots.textContent = '';
-  save.slots.forEach((id, i) => {
+  sim.slots.forEach((id, i) => {
     const s = byId(id);
     const b = el('button', i === selectedSlot ? 'on' : '', s ? s.name : '（空き）');
     if (s) b.style.borderColor = cssColor(s);
-    b.onclick = () => { selectedSlot = i; collection(changed); };
+    b.onclick = () => { selectedSlot = i; collection(sim, send); };
     slots.append(b);
   });
   const inv = $('inventory');
   inv.textContent = '';
   for (const s of SPICY) {
-    const n = save.count[s.id] || 0;
-    const b = el('button', save.slots.includes(s.id) ? 'placed' : '');
+    const n = sim.col[s.id] || 0;
+    const b = el('button', sim.slots.includes(s.id) ? 'placed' : '');
     b.disabled = !n;
     const head = el('b', '', n ? `● ${s.name} ×${n}` : '● ？？？');
     head.style.color = cssColor(s);
     b.append(head, el('span', '', n ? s.fx : `${s.rare}・まだ見つけていない`));
-    b.onclick = () => {
-      if (save.slots[selectedSlot] === s.id) save.slots[selectedSlot] = null;
-      else {
-        const at = save.slots.indexOf(s.id);
-        if (at >= 0) save.slots[at] = null;
-        save.slots[selectedSlot] = s.id;
-        const empty = save.slots.indexOf(null);
-        if (empty >= 0) selectedSlot = empty;
-      }
-      store();
-      collection(changed);
-      changed();
-    };
+    b.onclick = () => send({ c: 'shelf', slot: selectedSlot, id: sim.slots[selectedSlot] === s.id ? null : s.id });
     inv.append(b);
   }
   const sel = $('standSel');
   if (!sel.options.length) for (const [v, name] of Object.entries(STANDS)) sel.add(new Option(name, v));
-  sel.value = save.stand;
-  sel.onchange = () => { save.stand = sel.value; store(); };
+  sel.value = sim.stand;
+  sel.onchange = () => send({ c: 'stand', v: sel.value });
 }
 export const cssColor = s => '#' + (s.glow ?? s.color).toString(16).padStart(6, '0');
 
