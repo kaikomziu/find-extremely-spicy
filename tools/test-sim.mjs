@@ -42,6 +42,7 @@ if (s) {
 }
 assert(sim.h.every(v => v >= 0) && sim.h.length === GRID * GRID);
 // 第2章：削り切ると扉が出て、仕掛けを解いて脱出すると結末
+import { cellX, cellZ } from '../js/sim.js';
 import { walkable, VALVES } from '../js/quest.js';
 const q2 = new Sim();
 q2.command('me', { c: 'q', a: 'fuse', i: 0 });
@@ -72,4 +73,20 @@ Q('exit');
 assert(q2.quest.done && q2.events.some(e => e.e === 'ending'));
 assert(new Sim(JSON.parse(JSON.stringify(q2.serialize()))).quest.done);
 assert.equal(VALVES.length, 4);
+// 向きを合わせずに置いたアームも、隣のコンベアへ出す
+const q3 = new Sim();
+q3.money = 1e6;
+q3.command('me', { c: 'buy', id: 'belt' });
+q3.command('me', { c: 'buy', id: 'arm' });
+const put = (type, x, z, dir) => q3.command('me', { c: 'place', type, x, z, dir });
+q3.h.fill(0);
+put('arm', -4, 0, 0);
+q3.h.fill(0);
+for (let x = -3; x < 0; x++) put('belt', x, 0, 1);
+put('shipper', 0, 0, 0);
+assert.equal(q3.machines.size, 6);
+q3.h.fill(0);
+for (let i = 0; i < q3.h.length; i++) if (Math.hypot(cellX(i) + 4.5, cellZ(i) - 0.5) < 1.2) q3.h[i] = 5;
+for (let t = 0; t < 600; t++) q3.tick(0.1);
+assert(q3.stats.sold > 0, 'アームからコンベアを通って出荷される');
 console.log('OK');

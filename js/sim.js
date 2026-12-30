@@ -315,14 +315,28 @@ export class Sim {
     }
   }
 
+  // アームの出す先を決める。向いた先にコンベアなどがなければ、隣を探して向き直る
+  aimArm(m) {
+    const around = DIRS.map(([dx, dz], dir) => ({ dir, to: this.at(m.x + dx, m.z + dz) }))
+      .filter(({ to }) => to && to.type !== 'arm' && to.type !== 'excavator');
+    const [bx, bz] = DIRS[m.dir];
+    const facesArm = to => to.type !== 'shipper' && to.type !== 'generator' && to.x + DIRS[to.dir][0] === m.x && to.z + DIRS[to.dir][1] === m.z;
+    const ahead = this.at(m.x + bx, m.z + bz);
+    if (ahead && around.some(a => a.to === ahead) && !facesArm(ahead)) return true;
+    const found = around.find(a => !facesArm(a.to));
+    if (!found) return false;
+    m.dir = found.dir;
+    this.machineVersion++;
+    return true;
+  }
+
   tickArm(m, dt) {
     m.timer += dt;
     const period = this.armPeriod(m.type) / (this.hostHas('bluefire') ? 1.2 : 1);
     if (m.timer < period || m.items.length) return;
     m.timer = 0;
     const x = m.x + 0.5, z = m.z + 0.5, range = this.armRange(m.type);
-    const [dx, dz] = DIRS[m.dir];
-    if (!this.at(m.x + dx, m.z + dz)) { m.stall = true; return; }
+    if (!this.aimArm(m)) { m.stall = true; return; }
 
     const near = this.spicy.find(s => this.exposed(s) && Math.hypot(cellX(s.cell) - x, cellZ(s.cell) - z) <= range);
     let item = null;

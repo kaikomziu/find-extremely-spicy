@@ -678,6 +678,13 @@ function sensor() {
   }
 }
 
+// 止まっているアームを見たとき、理由を出す
+function armTrouble() {
+  const m = aim.tile && sim.at(aim.tile.x, aim.tile.z);
+  if (!m || (m.type !== 'arm' && m.type !== 'excavator') || !m.stall) return '';
+  return sim.aimArm(m) ? '⚠ 届く所にポテチの山がない（山の近くに置き直そう）' : '⚠ 出す先がない（アームの隣にコンベアを置こう）';
+}
+
 function prompt() {
   let text = '';
   if (below) text = aim.spot ? `${touch ? '掴む' : 'クリック'}：${aim.spot.text}` : '';
@@ -685,6 +692,7 @@ function prompt() {
   else if (build) text = `${MACHINES[build].name} ${yen(MACHINES[build].cost)}${touch ? '' : '　クリック：建てる　R：回転　X：撤去　B：やめる'}`;
   else if (aim.spicy) text = `${touch ? '掴む' : 'クリック'}：${byId(aim.spicy.type).name}を拾う！`;
   else if (aim.shelf) text = `${touch ? '使う' : 'E'}：コレクションを飾る`;
+  else if (armTrouble()) text = armTrouble();
   else if (aim.pile) text = me().carry >= sim.capacity() - 2 ? 'もう持てない。出荷口へ！' : `${touch ? '掴む' : '長押し'}：つかむ`;
   $('prompt').textContent = text;
 }
