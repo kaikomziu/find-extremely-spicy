@@ -196,6 +196,7 @@ function refreshBar() {
 }
 
 function setBuild(type) {
+  if (!type && removing) setRemoving(false);
   build = type;
   if (ghost) { scene.remove(ghost); ghost = null; }
   lastTile = null;
@@ -461,7 +462,7 @@ function act(first) {
   if (aim.story) { if (first) storyUse(aim.story); return; }
   // ボス戦中は、押しているだけで牛乳が相手に飛ぶ
   if (sim.end.boss.active && !build) return throwMilk();
-  if (build) return placeAim(first);
+  if (build) return removing ? first && removeAim() : placeAim(first);
   if (sim.vent.hazard === 'heat' && me().water > 0) { if (first) cmd({ c: 'vent', a: 'splash' }); return; }
   if (aim.item?.kind === 'giant') return pullGiant();
   if (aim.spicy) { if (first) cmd({ c: 'pick', id: aim.spicy.id }); return; }
@@ -494,6 +495,30 @@ function placeAim(first) {
   lastTile = t;
 }
 
+// 撤去モード。ボタンで切り替えて、消したい機械を直接タップする
+let removing = false;
+function setRemoving(on) {
+  removing = on;
+  $('delBtn').classList.toggle('on', on);
+  $('delBtn').textContent = on ? '🗑 撤去中' : '🗑 撤去';
+  if (on) toast('消したい機械をタップ。もう一度ボタンを押すと戻る');
+}
+// 画面の触った所で、建てるか撤去する。機械には高さがあるので、少し上の面から順に探す
+function tapBuild(x, y) {
+  raycaster.setFromCamera({ x: (x / innerWidth) * 2 - 1, y: 1 - (y / innerHeight) * 2 }, camera);
+  const heights = removing ? [0.6, 0.3, 0.9, 0] : [0];
+  for (const h of heights) {
+    const hit = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -h), new THREE.Vector3());
+    if (!hit || hit.distanceTo(raycaster.ray.origin) > 12) continue;
+    const tile = { x: Math.floor(hit.x), z: Math.floor(hit.z) };
+    if (removing && !sim.at(tile.x, tile.z)) continue;
+    aim.tile = tile;
+    if (removing) removeAim();
+    else { lastTile = null; placeAim(true); }
+    return;
+  }
+  if (removing) toast('そこには機械がない');
+}
 function removeAim() {
   if (!aim.tile) return;
   const m = sim.at(aim.tile.x, aim.tile.z);
@@ -665,6 +690,8 @@ canvas.addEventListener('pointermove', e => {
   p.x = e.clientX; p.y = e.clientY;
 });
 const release = e => {
+  const p = pointers.get(e.pointerId);
+  if (p && !p.mouse && build && p.moved < 12 && e.type === 'pointerup') tapBuild(e.clientX, e.clientY);
   if (pointers.get(e.pointerId)?.mouse) holding = false;
   pointers.delete(e.pointerId);
 };
@@ -710,7 +737,7 @@ $('chooseSeal').onclick = () => { cmd({ c: 'end', a: 'story', kind: 'choose', v:
 $('storyBtn').onclick = () => { openPanel('story'); showStory(sim); };
 $('help').onclick = () => { openPanel('guide'); guideMenu(sim); };
 $('rotBtn').onclick = () => { buildDir = (buildDir + 1) % 4; };
-$('delBtn').onclick = removeAim;
+$('delBtn').onclick = () => setRemoving(!removing);
 $('xrayBtn').onclick = xray;
 $('boomBtn').onclick = boom;
 $('next').onclick = showMountains;
@@ -1140,7 +1167,7 @@ function prompt() {
   else if (sim.vent.hazard === 'heat' && me().water > 0 && aim.pile) text = `${touch ? '掴む' : 'クリック'}：水をかける（残り ${me().water}）`;
   else if (sim.end.boss.active) text = `${touch ? '掴む' : 'クリック'}：押し続けて牛乳を投げる`;
   else if (nearHatch()) text = `${touch ? '使う' : 'E'}：地下へ降りる`;
-  else if (build) text = `${MACHINES[build].name} ${yen(MACHINES[build].cost)}${touch ? '' : '　クリック：建てる　R：回転　X：撤去　B：やめる'}`;
+  else if (build) text = touch ? (removing ? '消したい機械をタップ' : `${MACHINES[build].name} ${yen(MACHINES[build].cost)}　置きたい所をタップ`) : `${MACHINES[build].name} ${yen(MACHINES[build].cost)}${touch ? '' : '　クリック：建てる　R：回転　X：撤去　B：やめる'}`;
   else if (aim.spicy) text = `${touch ? '掴む' : 'クリック'}：${byId(aim.spicy.type).name}を拾う！`;
   else if (aim.item?.kind === 'giant') text = `${touch ? '掴む' : 'クリック'}を長押し：引っ張る ${Math.floor(sim.vent.giant * 100)}%（2人なら一気に）`;
   else if (aim.item) text = `${touch ? '掴む' : 'クリック'}：掘り出し物を拾う`;
