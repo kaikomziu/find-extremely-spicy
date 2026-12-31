@@ -6,11 +6,15 @@ import { extraTick, trophyCount } from './extra.js';
 import { newDig, mountainOf, MOUNTAINS, depthValue, digGrab, hasRelic, rollOffers, buryAll, buryStory, exposedItem, collect, checkTraps, tool, digTick } from './dig.js';
 import { newVent, ventPile, ventGrab, ventCommand, ventTick, ventFloors, gearOf, fossilMul, hitLord } from './venture.js';
 import { rollOdd, oddMul, checkBadges } from './collect.js';
+import { crestCount, crestMul } from './legend.js';
+import { upMul, upLv, buyUpgrade, upgradeTick } from './upgrade.js';
 
 export const GRID = 56, CELL = 0.28, LAYER = 0.09, CHIPS = 3;  // CHIPS = 1段あたりの枚数
 export const PILE_X = 0, PILE_Z = -5;
 export const ROOM = 20;                                        // 床は -20〜20
 export const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];        // 北・東・南・西
+// 見た目の高さは天井の照明に当たらないところで止めて、それより深い分は1段の枚数を増やす
+const MAX_HEIGHT = 80, DEPTH_HEIGHT = 6;
 const R = 26, SLOPE = 4, SPICY_PER_PILE = 5;
 const CLEAR_RATE = 0.02;   // 残りがこの割合になったら、かすを掃いて床が出る
 const HALF = (GRID - 1) / 2;
@@ -46,9 +50,11 @@ export class Sim {
     this.odd = {};                            // 変わりポテチと枚数
     this.badges = {};
     this.oddWait = 0;
+    this.up = {};                             // 強化のレベル
     Object.assign(this, newDig());
     this.vent = newVent();
     this.pileStart = 117000;
+    this.dense = 1;                           // 1段に詰まっている量の倍率
     this.checkWait = 0;
     this.nextId = 1;
     if (data) {
@@ -81,32 +87,39 @@ export class Sim {
     if (this.lv('vacuum')) n *= 3;
     n *= (1 + this.lv('gloves') * 0.3) * (this.hasFx('phoenix') ? 2 : 1) * (this.hasFx('icefang') ? 1.4 : 1)
       * digGrab(this) * (this.end.story.choice === 'seal' ? 1.5 : 1);
-    return Math.round(n * (this.hasFx('habanero') ? 1.5 : 1));
+    n *= (1 + this.lv('godhand') * 0.5) * (crestCount(this) >= 5 ? 1.5 : 1);
+    n *= (1 + this.lv('dual') * 0.25) * (1 + this.lv('suit') * 0.05 * this.depth);
+    return Math.round(n * upMul(this, 'grab') * (this.hasFx('habanero') ? 1.5 : 1));
   }
-  grabDelay() { return Math.max(0.12, 0.55 * Math.pow(0.88, this.lv('quick'))) * (this.lv('vacuum') ? 0.6 : 1); }
+  grabDelay() { return Math.max(0.12, 0.55 * Math.pow(0.88, this.lv('quick'))) * (this.lv('vacuum') ? 0.6 : 1) / upMul(this, 'hand'); }
   reach() { return 2.6 + (hasRelic(this, 'ring') ? 0.6 : 0) + this.lv('tongs') * 0.7 + this.lv('scoop') * 0.4; }
   capacity() {
     let n = 60 + this.lv('basket') * 80;
     if (this.lv('cart')) n *= 3;
-    return n + this.lv('forklift') * 1500;
+    return Math.round((n + this.lv('forklift') * 1500) * (1 + this.lv('container') * 0.5) * (1 + this.lv('kingbag')) * upMul(this, 'cap'));
   }
-  walkSpeed(fx) { return 3.4 * (1 + this.lv('walk') * 0.08) * (1 + this.lv('shoes') * 0.2) * (fx.includes('sansho') ? 1.25 : 1) * (fx.includes('thunder') ? 1.5 : 1); }
+  walkSpeed(fx) { return 3.4 * (1 + this.lv('walk') * 0.08) * (1 + this.lv('shoes') * 0.2) * (fx.includes('sansho') ? 1.25 : 1) * (fx.includes('thunder') ? 1.5 : 1) * (1 + this.lv('swift') * 0.15) * upMul(this, 'hand'); }
   priceMul() {
     return (1 + this.lv('price') * 0.1) * (1 + this.lv('brand') * 0.25) * (1 + this.lv('export') * 0.5)
       * Math.pow(1.6, this.tier) * (this.hasFx('gold') ? 1.25 : 1) * rankMul(this.end.fame) * (1 + trophyCount(this) * 0.1) * (this.end.story.choice === 'share' ? 1.5 : 1)
-      * mountainOf(this).value * depthValue(this) * (this.hasFx('swamp') ? 1.2 : 1) * fossilMul(this) * oddMul(this);
+      * mountainOf(this).value * depthValue(this) * (this.hasFx('swamp') ? 1.2 : 1) * fossilMul(this) * oddMul(this) * (1 + this.lv('futures') * 0.2) * (1 + this.lv('appraise') * 0.03 * this.depth)
+      * crestMul(this) * (1 + this.lv('abacus') * 0.5) * (1 + this.lv('earthking')) * (1 + this.lv('endless') * 0.05)
+      * upMul(this, 'price') * upMul(this, 'digit');
   }
-  beltSpeed() { return (0.8 + this.lv('motor') * 0.3) * (this.lv('express') ? 1.5 : 1) * (this.hasFx('bluefire') ? 1.2 : 1); }
+  beltSpeed() { return (0.8 + this.lv('motor') * 0.3) * (this.lv('express') ? 1.5 : 1) * (this.hasFx('bluefire') ? 1.2 : 1) * (1 + this.lv('maglev') * 0.2); }
   armRange(type) { return (type === 'excavator' ? 4.5 : 1.9) + this.lv('armreach') * 0.6; }
   armPeriod(type) { return (type === 'excavator' ? 0.7 : 2.2) * Math.pow(0.88, this.lv('armspd')); }
-  armAmount(type) { return Math.round(((type === 'excavator' ? 60 : 12) + this.lv('armload') * (type === 'excavator' ? 15 : 5)) * (1 + this.lv('blade') * 0.25) * (hasRelic(this, 'gear') ? 1.2 : 1) * digGrab(this)); }
+  armAmount(type) { return Math.round(((type === 'excavator' ? 60 : 12) + this.lv('armload') * (type === 'excavator' ? 15 : 5)) * (1 + this.lv('blade') * 0.25) * (hasRelic(this, 'gear') ? 1.2 : 1) * (1 + this.lv('twinarm') * 0.3) * (1 + this.lv('colossus') * 0.5) * upMul(this, 'arm') * digGrab(this)); }
 
   techCost(t) { return Math.round(t.cost * Math.pow(t.grow, this.lv(t.id))); }
-  techOpen(t) { return (!t.end || this.quest.done) && t.req.every(r => this.lv(r) > 0); }
+  techOpen(t) { return (!t.end || this.quest.done) && crestCount(this) >= (t.crest || 0) && t.req.every(r => this.lv(r) > 0); }
 
   // ---- 山 ----
   newPile() {
-    const height = Math.min(60, 40 + this.tier * 6);
+    // 地下は1層ごとに山のポテチが増える
+    const target = Math.min(60, 40 + this.tier * 6) + this.depth * DEPTH_HEIGHT;
+    const height = Math.min(MAX_HEIGHT, target);
+    this.dense = target / height;
     for (let i = 0; i < this.h.length; i++) {
       const d = Math.hypot(i % GRID - HALF, Math.floor(i / GRID) - HALF) / R;
       this.h[i] = d >= 1 || this.blocked[i] ? 0 : Math.max(1, Math.round(height * (1 - d ** 1.7) + Math.random() * 3 - 1.5));
@@ -137,7 +150,10 @@ export class Sim {
     this.spicy.push({ id: this.nextId++, type, cell, layer: Math.floor(Math.random() * this.h[cell] * 0.6) });
   }
 
-  chipsLeft() { return this.h.reduce((a, b) => a + b, 0) * CHIPS; }
+  // 山から units 段ぶん取ると何枚になるか、と、その逆
+  yieldOf(units) { return Math.round(units * CHIPS * this.dense); }
+  unitsFor(chips) { return Math.ceil(chips / (CHIPS * this.dense)); }
+  chipsLeft() { return this.yieldOf(this.h.reduce((a, b) => a + b, 0)); }
   // 山の残り（0〜1）
   leftRate() { return this.chipsLeft() / this.pileStart; }
 
@@ -257,12 +273,21 @@ export class Sim {
         break;
       case 'grab': {
         if (!int(c.cell) || c.cell < 0 || c.cell >= this.h.length || p.wait > 0) break;
-        if (ventGrab(this, p, pid, c.cell)) break;
+        const trial = this.vent.daily?.legend;
+        if (ventGrab(this, p, pid, c.cell)) {
+          // 伝説の山の罠は、時間が減る
+          if (trial && this.vent.daily) {
+            const before = this.buried.length;
+            checkTraps(this, pid, c.cell);
+            this.vent.daily.time -= (before - this.buried.length) * 8;
+          }
+          break;
+        }
         const room = this.capacity() - p.carry;
         if (room < CHIPS) { this.events.push({ e: 'full', to: pid }); break; }
         const gear = gearOf(this, p), oily = this.vent.oil.includes(c.cell);
         const want = this.grabAmount(p) * gear.mul * (oily ? 0.5 : 1);
-        const got = this.take(c.cell, Math.ceil(Math.min(want, room) / CHIPS), gear.radius) * CHIPS;
+        const got = this.yieldOf(this.take(c.cell, this.unitsFor(Math.min(want, room)), gear.radius));
         if (!got) break;
         p.wait = this.grabDelay() * 0.9;
         p.carry += got;
@@ -298,6 +323,9 @@ export class Sim {
         if (b && b.kind !== 'trap' && exposedItem(this, b)) collect(this, b, pid);
         break;
       }
+      case 'up':
+        buyUpgrade(this, c.id, !!c.max);
+        break;
       case 'vent':
         ventCommand(this, pid, c);
         break;
@@ -378,7 +406,7 @@ export class Sim {
       if (m.type === 'generator' && m.fuel > 0) supply += 80 * (1 + this.lv('gencap') * 0.3);
     }
     demand *= 1 - this.lv('eco') * 0.08;
-    supply = (supply + this.lv('solar') * 40) * (this.hasFx('storm') ? 1.3 : 1);
+    supply = (supply + this.lv('solar') * 40 + this.lv('battery') * 100 + this.lv('furnace') * 500) * (this.hasFx('storm') ? 1.3 : 1);
     return { supply: Math.round(supply), demand: Math.round(demand), eff: demand > supply ? supply / demand : 1 };
   }
 
@@ -389,6 +417,7 @@ export class Sim {
     endTick(this, dt);
     extraTick(this, dt);
     digTick(this, dt);
+    upgradeTick(this, dt);
     // 実績は1秒ごとに調べれば十分
     if ((this.badgeWait = (this.badgeWait ?? 0) + dt) >= 1) { this.badgeWait = 0; checkBadges(this); }
     if (this.quest.done && !this.spicy.length && !this.offers.length) this.offers = rollOffers();
@@ -454,7 +483,7 @@ export class Sim {
         if (d <= range && this.h[i] - d * 3 > score) { best = i; score = this.h[i] - d * 3; }
       }
       if (best >= 0) {
-        const n = this.take(best, Math.ceil(this.armAmount(m.type) / CHIPS)) * CHIPS;
+        const n = this.yieldOf(this.take(best, this.unitsFor(this.armAmount(m.type))));
         if (n) item = { k: 'chips', n, v: n };
         m.target = best;
       }
@@ -520,7 +549,7 @@ export class Sim {
     if (it.k === 'spicy') return it;
     if (m.type === 'flavor' && it.k === 'chips' && !it.f) {
       const recipe = activeRecipe(this);
-      it.v *= recipe ? recipe.mul : 1.6;
+      it.v *= (recipe ? recipe.mul : 1.6) + this.lv('sauce') * 0.2;
       it.f = recipe ? 2 : 1;          // 1=味付き、2=自家製の味
       return it;
     }
@@ -549,7 +578,7 @@ export class Sim {
     return {
       money: this.money, tier: this.tier, tech: this.tech, stats: this.stats, nextId: this.nextId,
       vent: this.vent, mountain: this.mountain, depth: this.depth, buried: this.buried, relics: this.relics, offers: this.offers,
-      h: withPile ? this.h : undefined, spicy: this.spicy, mv: this.machineVersion, quest: this.quest, end: this.end, slots: this.slots, col: this.col, stand: this.stand, odd: this.odd, badges: this.badges, oddWait: this.oddWait, pileStart: this.pileStart,
+      h: withPile ? this.h : undefined, spicy: this.spicy, mv: this.machineVersion, quest: this.quest, end: this.end, slots: this.slots, col: this.col, stand: this.stand, odd: this.odd, badges: this.badges, oddWait: this.oddWait, up: this.up, pileStart: this.pileStart, dense: this.dense,
       machines: [...this.machines.values()],
     };
   }
@@ -568,6 +597,7 @@ export class Sim {
     this.odd = { ...d.odd };
     this.badges = { ...d.badges };
     this.oddWait = d.oddWait ?? 0;
+    this.up = { ...d.up };
     this.vent = { ...newVent(), ...d.vent };
     this.mountain = d.mountain ?? 'plain';
     this.depth = d.depth ?? 0;
@@ -575,6 +605,7 @@ export class Sim {
     this.relics = { ...d.relics };
     this.offers = [...(d.offers ?? [])];
     this.pileStart = d.pileStart ?? 117000;
+    this.dense = d.dense ?? 1;
     this.spicy = d.spicy.map(s => ({ ...s }));
     if (d.h) { this.h = [...d.h]; this.pileVersion++; }
     this.machines = new Map(d.machines.map(m => [key(m.x, m.z), { ...m, items: m.items.map(i => ({ ...i })) }]));

@@ -42,6 +42,8 @@ export function itemMesh(kind) {
     chip.rotation.z = 0.5;
     chip.position.y = 0.2;
     g.add(chip, beam(0xffa040));
+  } else if (kind === 'seal') {
+    g.add(solid(new THREE.OctahedronGeometry(0.2), 0xffb020, 0.9), beam(0xffb020));
   } else if (kind === 'page') {
     g.add(solid(new THREE.BoxGeometry(0.26, 0.34, 0.02), 0xfff1c0, 0.6), beam(0xffd95a));
   } else {

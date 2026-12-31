@@ -1,5 +1,7 @@
 // 掘る遊びの追加その2：道具の育成、鉱脈と化石、山の主、生きている層、巨大な一枚、今日の山
 // 状態は sim.vent にまとめて、部屋の全員で共有する
+import { LEGENDS, legendById, legendOpen } from './legend.js';
+import { upMul } from './upgrade.js';
 
 export const GEAR = [
   { name: '素手', icon: '🧤', radius: 2, mul: 1, desc: 'いつもの手。' },
@@ -23,7 +25,7 @@ export const HAZARDS = {
 
 export const LORD = { x: 27.5, z: 27.5, radius: 7, layer: 14 };       // 山の中の位置（マス）と高さ（段）
 export const DAILY_TIME = 120;
-export const newVent = () => ({ ore: 0, shard: 0, gear: 0, fossils: {}, lords: 0, lord: null, hazard: null, heat: 0, oil: [], moles: [], moleWait: 8, giant: 0, daily: null });
+export const newVent = () => ({ ore: 0, shard: 0, gear: 0, fossils: {}, lords: 0, lord: null, hazard: null, heat: 0, oil: [], moles: [], moleWait: 8, giant: 0, daily: null, crests: {} });
 
 const GRID = 56, CHIPS = 3;
 const pick = list => list[Math.floor(Math.random() * list.length)];
@@ -82,7 +84,7 @@ export function ventPile(sim) {
   if (Math.random() < 0.6 && place(sim, pick(cells), 0.4, { kind: 'giant' })) v.giant = 0;
 
   if (sim.depth > 0 && sim.depth % 3 === 0) {
-    const hp = 60 + v.lords * 40;
+    const hp = 30 + v.lords * 15;
     v.lord = { hp, max: hp, awake: false, shake: 10 };
     // 主の体の中に物が埋まらないようにする
     for (const b of sim.buried) if (inLord(b.cell)) b.layer = Math.max(b.layer, LORD.layer + 1);
@@ -103,9 +105,10 @@ export function ventCollect(sim, b, pid) {
     if (next) next.hint = true;
     const last = !sim.buried.some(x => x.kind === 'ore');
     const got = money(sim, last ? 3000 : 400);
-    v.ore += last ? 4 : 1;
+    const n = (last ? 4 : 1) + sim.lv('vein');
+    v.ore += n;
     sim.money += got;
-    say(sim, last ? `💎 鉱脈を掘り尽くした！ 鉱石+4・${got.toLocaleString()}円` : `🪨 鉱石を掘り出した（${v.ore}個）。次の塊が光った`, { coin: true });
+    say(sim, last ? `💎 鉱脈を掘り尽くした！ 鉱石+${n}・${got.toLocaleString()}円` : `🪨 鉱石を掘り出した（${v.ore}個）。次の塊が光った`, { coin: true });
   } else if (b.kind === 'bone') {
     const f = FOSSILS.find(x => x.id === b.ref);
     (v.fossils[f.id] ??= [])[b.part] = true;
@@ -122,7 +125,7 @@ export function ventCollect(sim, b, pid) {
 export function ventGrab(sim, p, pid, cell) {
   const v = sim.vent, gear = gearOf(sim, p);
   if (v.daily) {
-    const got = sim.take(cell, Math.ceil(sim.grabAmount(p) * gear.mul / CHIPS), gear.radius) * CHIPS;
+    const got = sim.yieldOf(sim.take(cell, sim.unitsFor(sim.grabAmount(p) * gear.mul), gear.radius));
     if (!got) return true;
     p.wait = sim.grabDelay() * 0.9;
     const bonus = v.daily.spots.filter(c => dist(c, cell) <= 1.5);
@@ -144,12 +147,10 @@ export function ventGrab(sim, p, pid, cell) {
     say(sim, '🔥 熱すぎて掴めない！ タンクで水をくんでかけよう', { to: pid });
     return true;
   }
-  if (v.lord?.awake && inLord(cell)) {
+  // 山の主が起きている間は、どこを掘っても削れる
+  if (v.lord?.awake) {
     p.wait = sim.grabDelay() * 0.9;
-    sim.events.push({ e: 'grab', to: pid, n: 0 });
     hitLord(sim, gear.mul);
-    sim.take(cell, Math.ceil(sim.grabAmount(p) * gear.mul / CHIPS), gear.radius);
-    return true;
   }
   return false;
 }
@@ -157,7 +158,7 @@ export function ventGrab(sim, p, pid, cell) {
 export function hitLord(sim, dmg) {
   const v = sim.vent, lord = v.lord;
   if (!lord?.awake) return;
-  lord.hp -= dmg;
+  lord.hp -= dmg * upMul(sim, 'boss');
   if (lord.hp > 0) return;
   const got = money(sim, 40000 * (1 + v.lords));
   sim.money += got;
@@ -193,6 +194,7 @@ export function ventCommand(sim, pid, c) {
     const b = sim.buried.find(x => x.id === c.id && x.kind === 'giant');
     if (b && sim.h[b.cell] <= b.layer + 1) (b.pulls ??= {})[pid] = 0.5;
   } else if (c.a === 'daily') startDaily(sim);
+  else if (c.a === 'legend') startLegend(sim, c.id);
   else if (c.a === 'quitDaily' && v.daily) endDaily(sim);
 }
 
@@ -220,13 +222,7 @@ export function ventTick(sim, dt) {
   if (lord) {
     if (!lord.awake && LORD_CELLS.filter(i => sim.h[i] <= LORD.layer + 2).length >= LORD_CELLS.length * 0.5) {
       lord.awake = true;
-      say(sim, '👁 山の主が目を覚ました！ 体を掴んで剥がそう', { boom: true, shake: true });
-    }
-    if (lord.awake && (lord.shake -= dt) <= 0) {
-      lord.shake = 9;
-      for (const i of LORD_CELLS) if (Math.random() < 0.5) sim.h[i] += 2;
-      sim.pileVersion++;
-      say(sim, '⚠ 主が身ぶるいして、ポテチをかぶった', { boom: true, shake: true });
+      say(sim, '👁 山の主が目を覚ました！ そのまま掘り続ければ剥がせる', { boom: true, shake: true });
     }
   }
 
@@ -265,6 +261,7 @@ function seeded(text) {
 }
 
 export function dailyPile(date, blocked) {
+  // 同じ形の山を、伝説の山でも使う
   const rnd = seeded(date);
   const peaks = Array.from({ length: 5 }, () => ({ x: 14 + rnd() * 28, z: 14 + rnd() * 28, r: 9 + rnd() * 9, h: 25 + rnd() * 30 }));
   const h = Array.from({ length: GRID * GRID }, (_, i) => {
@@ -277,28 +274,73 @@ export function dailyPile(date, blocked) {
   return { h, spots };
 }
 
-const KEEP = ['h', 'spicy', 'buried', 'pileStart', 'mountain', 'depth'];
+const KEEP = ['h', 'spicy', 'buried', 'pileStart', 'mountain', 'depth', 'dense'];
 const VKEEP = ['lord', 'hazard', 'heat', 'oil', 'moles', 'giant'];
 
-function startDaily(sim) {
+// 今の山をしまって、挑戦用の山に入れ替える
+function swapIn(sim, h, buried) {
   const v = sim.vent;
-  if (v.daily || sim.end.boss.active || (sim.quest.open && !sim.quest.done)) return;
-  const date = jstDate();
   const stash = { vent: Object.fromEntries(VKEEP.map(k => [k, v[k]])) };
   for (const k of KEEP) stash[k] = sim[k];
-  const { h, spots } = dailyPile(date, sim.blocked);
-  v.daily = { date, time: DAILY_TIME, scores: {}, spots, stash };
-  Object.assign(sim, { h, spicy: [], buried: [], mountain: 'plain', depth: 0, pileStart: h.reduce((a, b) => a + b, 0) * CHIPS });
+  Object.assign(sim, { h, spicy: [], buried, mountain: 'plain', depth: 0, dense: 1, pileStart: h.reduce((a, b) => a + b, 0) * CHIPS });
   Object.assign(v, { lord: null, hazard: null, heat: 0, oil: [], moles: [], giant: 0 });
   sim.pileVersion++;
+  return stash;
+}
+
+const busy = sim => sim.vent.daily || sim.end.boss.active || (sim.quest.open && !sim.quest.done);
+
+function startDaily(sim) {
+  if (busy(sim)) return;
+  const date = jstDate(), { h, spots } = dailyPile(date, sim.blocked);
+  const stash = swapIn(sim, h, []);
+  sim.vent.daily = { date, time: DAILY_TIME, scores: {}, spots, stash };
   say(sim, '📅 今日の山！ 2分でできるだけ掘ろう。当たりの場所は +100点', { found: true });
 }
 
-function endDaily(sim) {
-  const v = sim.vent, { date, scores, stash } = v.daily;
+export function startLegend(sim, id, rnd = Math.random) {
+  const i = LEGENDS.findIndex(l => l.id === id), L = LEGENDS[i];
+  if (!L || busy(sim) || !legendOpen(sim, i)) return;
+  const h = dailyPile(`legend:${id}`, sim.blocked).h.map(v => Math.min(80, Math.round(v * L.tall)));
+  const cells = h.map((v, c) => (v > 10 ? c : -1)).filter(c => c >= 0);
+  const buried = [];
+  const add = (kind, cell, layer, hint) => buried.push({ id: sim.nextId++, kind, ref: null, cell, layer, hint });
+  const free = () => {
+    let c;
+    do { c = cells[Math.floor(rnd() * cells.length)]; } while (buried.some(b => b.cell === c));
+    return c;
+  };
+  if (id === 'tower') add('seal', h.indexOf(Math.max(...h)), 0, true);
+  else for (let n = 0; n < L.need; n++) { const c = free(); add(L.goal, c, Math.floor(rnd() * h[c] * 0.5), true); }
+  for (let n = 0; n < L.traps; n++) { const c = free(); add('trap', c, Math.floor(rnd() * h[c] * 0.85), false); }
+  const stash = swapIn(sim, h, buried);
+  sim.vent.daily = { legend: id, time: L.time, got: 0, scores: {}, spots: [], stash };
+  say(sim, `👑 ${L.name}に挑戦！ ${L.desc}`, { found: true, shake: true });
+}
+
+// 目当ての物を拾ったら数える。そろったら制覇
+export function legendCollect(sim, b) {
+  const d = sim.vent.daily;
+  if (!d?.legend || b.kind !== legendById(d.legend).goal) return;
+  if (++d.got >= legendById(d.legend).need) endDaily(sim, true);
+}
+
+function endDaily(sim, win = false) {
+  const v = sim.vent, { date, scores, stash, legend } = v.daily;
   for (const k of KEEP) sim[k] = stash[k];
   Object.assign(v, stash.vent);
   v.daily = null;
+  if (legend) {
+    const L = legendById(legend);
+    sim.pileVersion++;
+    if (!win) { say(sim, `${L.name}の挑戦はここまで。何度でも挑める`, {}); return; }
+    const first = !v.crests[legend];
+    v.crests[legend] = true;
+    const reward = first ? L.reward : Math.round(L.reward / 10);
+    sim.money += reward;
+    say(sim, `👑 ${L.name}を制覇！ +${reward.toLocaleString()}円${first ? '・伝説の証+1' : ''}`, { found: true, shake: true });
+    return;
+  }
   const total = Object.values(scores).reduce((a, b) => a + b, 0);
   const got = money(sim, total * 3);
   sim.money += got;

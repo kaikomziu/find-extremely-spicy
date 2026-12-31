@@ -1,3 +1,8 @@
+import { hitLord } from '../js/venture.js';
+import { fmt } from '../js/data.js';
+import { LEGENDS } from '../js/legend.js';
+import { startLegend } from '../js/venture.js';
+import { BRANCHES } from '../js/data.js';
 import { rollOdd, oddMul, oddFits, ODD } from '../js/collect.js';
 // 中身だけを動かして確かめる： node tools/test-sim.mjs
 import assert from 'node:assert';
@@ -128,7 +133,7 @@ assert(q4.end.boss.active);
 for (let i = 0; i < Math.ceil(bossHp(0) / MILK_DAMAGE); i++) { E('hit'); q4.tick(0.4); }
 assert(!q4.end.boss.active && q4.end.boss.level === 1, '倒すと次は強くなる');
 E('boss');
-for (let i = 0; i < 1900; i++) q4.tick(0.1);
+for (let i = 0; i < 2500; i++) q4.tick(0.1);
 assert(!q4.end.boss.active && q4.end.boss.level === 1, '時間切れ');
 const q5 = new Sim(JSON.parse(JSON.stringify(q4.serialize())));
 assert.equal(q5.end.recipes[0].name, 'テスト味');
@@ -334,4 +339,61 @@ z.tick(1.1);
 assert.equal(z.money, zm2);
 const z2 = new Sim(JSON.parse(JSON.stringify(z.serialize())));
 assert.deepEqual([z2.odd, z2.badges], [z.odd, z.badges]);
+// 地下は深いほど山のポテチが多い
+const amount = [0, 1, 3, 8, 15].map(d => { const s = new Sim(); s.depth = d; s.newPile(); return s.chipsLeft(); });
+assert(amount.every((n, i) => !i || n > amount[i - 1]), `深いほど多い ${amount}`);
+console.log('地下の枚数', amount.join(' '));
+// 技術：同じ列・行に重ならず、前提がそろっていて、追加分が効く
+assert.equal(new Set(TECH.map(t => `${t.col},${t.row}`)).size, TECH.length);
+assert(TECH.every(t => BRANCHES[t.col] && t.req.every(r => TECH.some(x => x.id === r))));
+const tc = new Sim();
+tc.depth = 4;
+const stat = () => [tc.grabAmount(tc.player('me')), tc.capacity(), tc.priceMul(), tc.beltSpeed(), tc.armAmount('arm'), tc.power().supply];
+const plain = stat();
+for (const id of ['dual', 'suit', 'container', 'futures', 'appraise', 'maglev', 'twinarm', 'battery']) tc.tech[id] = 1;
+assert(stat().every((v, i) => v > plain[i]), `${plain} → ${stat()}`);
+console.log('技術', TECH.length, '種', TECH.reduce((a, t) => a + t.max, 0), '段階');
+// 伝説の山：順に解放され、制覇すると証がつき、元の山に戻る
+const q = new Sim();
+startLegend(q, 'gold');
+assert(!q.vent.daily, '結末の前は挑めない');
+q.quest.open = q.quest.done = true;
+startLegend(q, 'seal');
+assert(!q.vent.daily, '前の山が先');
+assert(!q.techOpen(TECH.find(t => t.id === 'godhand')));
+for (const l of LEGENDS) {
+  const before = JSON.stringify([q.h, q.spicy, q.buried]);
+  q.command('me', { c: 'vent', a: 'legend', id: l.id });
+  assert.equal(q.vent.daily.legend, l.id);
+  for (const b of q.buried.filter(x => x.kind === l.goal)) {
+    q.h[b.cell] = b.layer;
+    q.command('me', { c: 'dig', id: b.id });
+  }
+  assert(!q.vent.daily && q.vent.crests[l.id], l.name);
+  assert.equal(JSON.stringify([q.h, q.spicy, q.buried]), before);
+}
+assert(q.techOpen(TECH.find(t => t.id === 'earthking')));
+q.command('me', { c: 'vent', a: 'legend', id: 'mine' });
+q.vent.daily.time = 0.05;
+q.tick(0.1);
+assert(!q.vent.daily, '時間切れで戻る');
+// 強化：お金が足りるだけ買えて、売値がインフレする。ボスへの攻撃も上がる
+const u = new Sim();
+const price0 = u.priceMul();
+u.command('me', { c: 'up', id: 'price' });
+assert(!u.up.price, 'お金が無いと買えない');
+u.money = 1e12;
+u.command('me', { c: 'up', id: 'price', max: true });
+assert(u.up.price > 20 && u.priceMul() > price0 * 1000);
+u.money = 1e9;
+u.command('me', { c: 'up', id: 'boss', max: true });
+u.command('me', { c: 'up', id: 'auto' });
+const m0 = u.money;
+u.tick(2);
+assert(u.money > m0);
+u.vent.lord = { hp: 60, max: 60, awake: true, shake: 9 };
+hitLord(u, 1);
+assert(!u.vent.lord || u.vent.lord.hp < 59);
+assert.deepEqual(new Sim(JSON.parse(JSON.stringify(u.serialize()))).up, u.up);
+assert.equal(fmt(123456789012), '1235億');
 console.log('OK');

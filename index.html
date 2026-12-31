@@ -62,6 +62,14 @@
     <div id="info"></div>
   </div>
   <div id="task" hidden><b><span id="taskHead">👣 次にやること</span><button id="taskClose" aria-label="案内を消す">✕</button></b><p id="taskText"></p></div>
+  <div id="shortcuts">
+    <button id="bossBtn" hidden>👹<small>ボス</small><kbd>H</kbd></button>
+    <button id="farmBtn" hidden>🌱<small>畑</small><kbd>J</kbd></button>
+    <button id="legendBtn" hidden>👑<small>伝説</small><kbd>L</kbd></button>
+    <button id="dailyBtn">📅<small>今日の山</small><kbd>N</kbd></button>
+    <button id="forgeBtn">⚒<small>鍛冶</small><kbd>K</kbd></button>
+    <button id="officeBtn" hidden>🏢<small>事務所</small><kbd>O</kbd></button>
+  </div>
   </div>
   <div id="quest" hidden></div>
   <div id="sensor" hidden>
@@ -69,7 +77,7 @@
     <div class="bar"><i id="sensorBar"></i></div>
   </div>
   <div id="topRight">
-    <button id="bookBtn" aria-label="図鑑">📚</button><button id="techBtn">🌳 技術<kbd>T</kbd></button>
+    <button id="bookBtn" aria-label="図鑑">📚</button><button id="upBtn" aria-label="強化">⬆ 強化</button><button id="techBtn">🌳 技術<kbd>T</kbd></button>
     <button id="buildBtn" hidden>🔧 建築<kbd>B</kbd></button>
     <button id="inviteBtn" hidden>🔗 招待</button><button id="storyBtn" hidden aria-label="物語を読み返す">📖</button><button id="fsBtn" class="fsButton" aria-label="全画面">⛶</button><button id="menuBtn">☰</button>
   </div>
@@ -130,9 +138,6 @@
     <button data-close class="big primary">仕事に戻る</button>
     <div id="roomRow" hidden><button id="roomCode" class="sub"></button></div>
     <button id="help" class="sub">❓ 遊び方</button>
-    <button id="forgeBtn" class="sub">⚒ 道具を鍛える</button>
-    <button id="dailyBtn" class="sub">📅 今日の山</button>
-    <button id="officeBtn" class="sub" hidden>🏢 事務所（おまけ）</button>
     <button id="arrowBtn" class="sub"></button>
     <button id="mute" class="sub"></button>
     <button id="quit" class="sub">タイトルへ（自動で保存）</button>
@@ -159,6 +164,16 @@
 <section id="daily" class="panel" hidden>
   <header><h2>📅 今日の山</h2><button data-close>✕ 閉じる</button></header>
   <div id="dailyBody" class="scroll"></div>
+</section>
+
+<section id="legend" class="panel" hidden>
+  <header><h2>👑 伝説の山</h2><button data-close>✕ 閉じる</button></header>
+  <div id="legendList" class="scroll"></div>
+</section>
+
+<section id="upgrade" class="panel" hidden>
+  <header><h2>⬆ 強化</h2><b id="upMoney"></b><button data-close>✕ 閉じる</button></header>
+  <div id="upList" class="scroll"></div>
 </section>
 
 <section id="rooms" class="panel" hidden>

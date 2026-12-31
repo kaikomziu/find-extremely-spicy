@@ -1,4 +1,5 @@
 // 結末のあとに遊ぶ3つの要素：注文と評判、研究所、暴走ポテチ。状態は全員で共有する
+import { upMul } from './upgrade.js';
 import { byId } from './data.js';
 import { extraCommand } from './extra.js';
 import { newStory, storyCommand, storyTick } from './story.js';
@@ -15,9 +16,8 @@ export const FLAVOR_NAME = ['味はおまかせ', '味付き', '自家製の味'
 const CLIENTS = ['駄菓子屋たなか', '居酒屋まんぷく', '激辛同好会', '駅の売店', '映画館シネ辛', '海辺の旅館', '大学の学食', '深夜のコンビニ'];
 
 export const TANKS = [{ x: -11, z: 8 }, { x: 11, z: 8 }];
-export const MILK_MAX = 6;
 export const MILK_DAMAGE = 40;
-export const BOSS_TIME = 180;
+export const BOSS_TIME = 240;
 
 export const newEnd = () => ({
   fame: 0, orders: [], nextOrder: 1, filled: 0,
@@ -29,7 +29,7 @@ export const newEnd = () => ({
 export const activeRecipe = sim => sim.end.recipes[sim.end.active] ?? null;
 export const researchCost = sim => 100000 * (sim.end.recipes.length + 1);
 export const recipeMul = (a, b) => Math.round((1.6 + (byId(a).heat + byId(b).heat) / 220) * 100) / 100;
-export const bossHp = level => Math.round(600 * Math.pow(1.5, level));
+export const bossHp = level => Math.round(600 * Math.pow(1.3, level));
 
 const pick = list => list[Math.floor(Math.random() * list.length)];
 
@@ -113,7 +113,7 @@ export function endCommand(sim, pid, c) {
     case 'boss': {
       const b = e.boss;
       if (b.active) break;
-      Object.assign(b, { active: true, max: bossHp(b.level), hp: bossHp(b.level), x: 0, z: -5, tx: 6, tz: 4, time: BOSS_TIME, rest: 3 });
+      Object.assign(b, { active: true, max: bossHp(b.level), hp: bossHp(b.level), x: 0, z: -5, tx: 6, tz: 4, time: BOSS_TIME + (sim.lv('boots') ? 60 : 0), rest: 3 });
       sim.events.push({ e: 'boss', kind: 'start' });
       break;
     }
@@ -121,13 +121,14 @@ export function endCommand(sim, pid, c) {
       const p = sim.player(pid);
       if (!e.boss.active || p.throwWait > 0) break;
       p.throwWait = 0.3;
-      damage(sim, MILK_DAMAGE * (1 + sim.lv('icemilk') * 0.3) * (sim.hasFx('abyss') ? 2 : 1));
+      damage(sim, MILK_DAMAGE * (1 + sim.lv('icemilk') * 0.3) * (1 + sim.lv('bottle') * 0.15) * (sim.hasFx('abyss') ? 2 : 1));
       break;
     }
   }
 }
 
 function damage(sim, amount) {
+  amount *= upMul(sim, 'boss');
   const b = sim.end.boss;
   b.hp = Math.max(0, b.hp - amount);
   if (b.hp > 0) return;

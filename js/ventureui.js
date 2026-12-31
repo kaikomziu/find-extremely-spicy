@@ -2,6 +2,7 @@
 import { $, yen } from './ui.js';
 import { GEAR, DAILY_TIME, jstDate } from './venture.js';
 import { save, store } from './save.js';
+import { LEGENDS, legendOpen, crestCount } from './legend.js';
 
 const el = (tag, text, cls = '') => {
   const e = document.createElement(tag);
@@ -40,6 +41,29 @@ export function drawDaily(sim, send, start) {
   const b = el('button', sim.vent.daily ? 'やめる' : '始める', 'primary');
   b.onclick = () => { send({ c: 'vent', a: sim.vent.daily ? 'quitDaily' : 'daily' }); start(); };
   box.append(b);
+}
+
+export function drawLegend(sim, send, start) {
+  const box = $('legendList');
+  box.textContent = '';
+  box.append(el('p', 'いつもの山とは別の、時間制限のある特別な山。目当ての物は透けて見える。今の山はそのまま残る。'));
+  box.append(el('p', `伝説の証 ${crestCount(sim)} / ${LEGENDS.length}（1個につき売値+15%。全部そろうと掴む量1.5倍）。証の数で、技術の「伝説」が解放される。`));
+  if (!sim.quest.done) box.append(el('p', '🔒 地下の旧工場を解いて、結末を迎えると挑める', 'fx'));
+  if (sim.vent.daily) {
+    const quit = el('button', '挑戦をやめる', 'primary');
+    quit.onclick = () => { send({ c: 'vent', a: 'quitDaily' }); start(); };
+    box.append(quit);
+    return;
+  }
+  LEGENDS.forEach((L, i) => {
+    const row = el('div', '', 'order');
+    row.append(el('b', `${sim.vent.crests[L.id] ? '🏅' : '👑'} ${L.name}　${L.time}秒`), el('small', L.desc), el('small', `初回の賞金 ${yen(L.reward)}`));
+    const b = el('button', legendOpen(sim, i) ? '挑戦する' : sim.quest.done ? '🔒 前の山を制覇すると挑める' : '🔒', 'primary');
+    b.disabled = !legendOpen(sim, i);
+    b.onclick = () => { send({ c: 'vent', a: 'legend', id: L.id }); start(); };
+    row.append(b);
+    box.append(row);
+  });
 }
 
 // 終わったときに記録を残し、順位の文章を返す

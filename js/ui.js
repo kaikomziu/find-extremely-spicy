@@ -1,11 +1,11 @@
 // 画面の文字まわり（HUD・技術ツリー・建築バー・コレクション）
 import { RELICS, mountainOf } from './dig.js';
 import { HAZARDS, FOSSILS } from './venture.js';
-import { SPICY, TECH, BRANCHES, MACHINES, STANDS, byId } from './data.js';
+import { SPICY, TECH, BRANCHES, MACHINES, STANDS, byId, fmt } from './data.js';
 import { CHIPS } from './sim.js';
 
 export const $ = id => document.getElementById(id);
-export const yen = n => (n >= 1e8 ? `¥${(n / 1e8).toFixed(2)}億` : n >= 1e5 ? `¥${(n / 1e4).toFixed(1)}万` : `¥${Math.floor(n).toLocaleString()}`);
+export const yen = n => `¥${fmt(Math.floor(n))}`;
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -59,7 +59,7 @@ export function buildBar(sim, selected, pick) {
 const W = 132, H = 92, GX = 14, GY = 30;
 let treeKey = '';
 export function techTree(sim, buy) {
-  const k = JSON.stringify(sim.tech) + sim.quest.done + TECH.map(t => +(sim.money >= sim.techCost(t))).join('');
+  const k = JSON.stringify([sim.tech, sim.vent.crests]) + sim.quest.done + TECH.map(t => +(sim.money >= sim.techCost(t))).join('');
   $('treeMoney').textContent = yen(sim.money);
   if (k === treeKey) return;
   treeKey = k;
@@ -92,7 +92,7 @@ export function techTree(sim, buy) {
     const b = el('button', `node ${max ? 'max' : can ? 'can' : open ? '' : 'locked'} ${lv ? 'owned' : ''}`);
     b.style.cssText = `left:${pos(t).x}px;top:${pos(t).y}px;width:${W}px;height:${H}px`;
     b.append(el('b', '', t.name), el('small', '', t.desc),
-      el('span', '', max ? '完了' : t.end && !sim.quest.done ? '🔒 結末のあと' : `${t.max > 1 ? `Lv${lv}/${t.max}　` : ''}${yen(sim.techCost(t))}`));
+      el('span', '', max ? '完了' : t.end && !sim.quest.done ? '🔒 結末のあと' : (t.crest || 0) > Object.keys(sim.vent.crests).length ? `🔒 伝説の証 ${t.crest}個` : `${t.max > 1 ? `Lv${lv}/${t.max}　` : ''}${yen(sim.techCost(t))}`));
     b.onclick = () => buy(t.id);
     box.append(b);
   }

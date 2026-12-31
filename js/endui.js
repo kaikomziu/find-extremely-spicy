@@ -20,16 +20,16 @@ const button = (text, onClick, disabled = false) => {
 let tab = 'orders';
 let key = '';
 const chosen = [];          // 研究所で選んでいる材料
-let seed = HYBRIDS[0].id;   // 畑で次に植える品種
 let draftName = '';
 
 export function resetOffice() { key = ''; }
+export function officeTab(id) { tab = id; key = ''; }
 
 export function office(sim, found, send, startBoss) {
   const e = sim.end;
   const cost = researchCost(sim);
   const k = [tab, e.orders.map(o => o.id), e.recipes.length, e.active, e.boss.active, e.boss.level, e.fame, chosen, sim.money >= cost, found.join(),
-    seed, plotCount(sim), JSON.stringify(e.farm.plots.map(p => p && [p.id, p.left > 0])), JSON.stringify(e.trophies),
+    plotCount(sim), JSON.stringify(e.farm.plots.map(p => p && [p.id, p.left > 0])), JSON.stringify(e.trophies),
     HYBRIDS.map(s => +(sim.money >= s.cost) + +canPlant(sim, s)).join(''), JUDGES.map(j => +(j.now(sim) >= j.need)).join('')].join('|');
   if (k !== key) {
     key = k;
@@ -118,27 +118,35 @@ function build(sim, found, send, startBoss) {
   }
 
   if (tab === 'farm') {
-    body.append(el('p', 'note steps', '① 下の一覧から育てる品種を選ぶ\n② 空いている畑の「植える」を押す（お金がかかる）\n③ 時間がたったら「収穫」→ 棚に飾ると新しい効果'));
+    body.append(el('p', 'note steps', '畑は、持っている激辛2種類をかけ合わせて「新しい激辛」を作る場所。\nお金を払って植える → 待つ（ほかの事をしていてOK）→ 収穫\n収穫した激辛は、飾り棚に置くと効果が出る。'));
+    const ready = HYBRIDS.filter(s => canPlant(sim, s));
     for (let i = 0; i < plotCount(sim); i++) {
       const p = e.farm.plots[i];
       const c = el('div', 'order');
       c.append(el('b', '', `畑${i + 1}　${p ? byId(p.id).name : '（空き）'}`));
-      const state = el('span', '', p ? '' : `${byId(seed).name}を植えられます`);
-      state.id = `plot${i}`;
-      const s = byId(seed);
-      c.append(state, p
-        ? button('収穫', () => send({ a: 'harvest', plot: i }), p.left > 0)
-        : button(`植える ${yen(s.cost)}`, () => send({ a: 'plant', plot: i, id: seed }), !canPlant(sim, s) || sim.money < s.cost));
+      if (p) {
+        const state = el('span');
+        state.id = `plot${i}`;
+        c.append(state, button('収穫する', () => send({ a: 'harvest', plot: i }), p.left > 0));
+      } else if (!ready.length) {
+        c.append(el('span', '', 'まだ植えられる物がない。下の「材料」にある激辛を山で見つけよう'));
+      } else {
+        for (const s of ready) {
+          const short = s.cost - sim.money;
+          const btn = button(`${s.name} を植える（${yen(s.cost)}・${Math.round(s.grow / growSpeed(sim) / 6) / 10}分）\n${s.fx}${short > 0 ? `\nお金があと ${yen(short)} 足りない` : ''}`,
+            () => send({ a: 'plant', plot: i, id: s.id }), short > 0);
+          btn.classList.add('seed');
+          c.append(btn);
+        }
+      }
       body.append(c);
     }
-    body.append(el('h3', '', '品種を選ぶ'));
+    body.append(el('h3', '', '品種と材料'));
     for (const s of HYBRIDS) {
-      const parents = s.from.map(id => (found.includes(id) ? byId(id).name : '？？？')).join('＋');
-      const b = button(`${found.includes(s.id) ? '✅ ' : ''}${s.name}（${parents}）\n${s.fx}　${yen(s.cost)}・${Math.round(s.grow / 60 * 10) / 10}分`,
-        () => { seed = s.id; redraw(); }, !canPlant(sim, s));
-      b.classList.add('seed');
-      b.classList.toggle('on', seed === s.id);
-      body.append(b);
+      const c = el('div', 'order');
+      const parts = s.from.map(id => `${found.includes(id) ? '✅' : '❌'} ${byId(id).name}`).join('　');
+      c.append(el('b', '', `${found.includes(s.id) ? '🏅 ' : ''}${s.name}`), el('small', '', `材料：${parts}`), el('small', '', s.fx));
+      body.append(c);
     }
     return;
   }
@@ -158,6 +166,6 @@ function build(sim, found, send, startBoss) {
 
   const b = e.boss;
   body.append(el('p', 'fx', `暴走ポテチ　次の相手：Lv${b.level + 1}（体力 ${bossHp(b.level).toLocaleString()}）　倒した数 ${b.level}`));
-  body.append(el('p', 'note steps', '① 下のボタンで始祖を起こす（制限時間3分）\n② 左右の手前の牛乳タンクで「使う」→ 牛乳を持つ\n③ 暴走ポテチを狙って「掴む」で投げる\n※アームの近くに来ると機械も殴る。ぶつかると牛乳を落とす。負けても何も減らない'));
+  body.append(el('p', 'note steps', '① 始祖を起こす（画面の「👹ボス」でも同じ）\n②「掴む」を押し続けると、牛乳が勝手に飛んで当たる\n※アームの近くに来ると機械も殴る。負けても何も減らない'));
   body.append(button(b.active ? '対決中！' : '始祖を起こす', startBoss, b.active));
 }

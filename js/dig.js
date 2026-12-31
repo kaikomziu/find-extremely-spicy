@@ -25,7 +25,7 @@ export const RELICS = [
   { id: 'crown', name: '最古の金冠', desc: 'ポテチの王のもの…？', depth: 9 },
 ];
 
-import { ventCollect } from './venture.js';
+import { ventCollect, legendCollect } from './venture.js';
 
 export const newDig = () => ({ mountain: 'plain', depth: 0, buried: [], relics: {}, offers: [] });
 export const mountainOf = sim => MOUNTAINS[sim.mountain] ?? MOUNTAINS.plain;
@@ -70,7 +70,7 @@ export function buryAll(sim) {
   // まだ持っていない物が出やすい
   const fresh = pool.filter(r => !sim.relics[r.id]);
   for (let n = 0; n < 2; n++) bury(sim, 'relic', pick(fresh.length && Math.random() < 0.75 ? fresh : pool).id);
-  for (let n = 0; n < 3; n++) bury(sim, 'chest', null);
+  for (let n = 0; n < 3 + sim.lv('treasure') * 2; n++) bury(sim, 'chest', null);
   // 最初の山は罠なし
   const traps = sim.tier ? mountainOf(sim).traps + Math.min(6, sim.depth) : 0;
   for (let n = 0; n < traps; n++) bury(sim, 'trap', null, 0.85);
@@ -111,7 +111,10 @@ export function collect(sim, b, pid) {
   } else if (b.kind === 'core') {
     sim.end.story.core = true;
     sim.events.push({ e: 'q', text: '地の底の材料を掘り出した！' });
+  } else if (b.kind === 'seal') {
+    sim.events.push({ e: 'q', text: '🔶 封印石を掘り出した！' });
   }
+  legendCollect(sim, b);
 }
 
 // 人が掘って罠が顔を出したら発動する
@@ -137,7 +140,7 @@ export function tool(sim, pid, c) {
   if (c.kind === 'dynamite') {
     const cost = dynamiteCost(sim);
     if (!sim.lv('dynamite') || p.fuse > 0 || sim.money < cost || !Number.isInteger(c.cell) || c.cell < 0 || c.cell >= sim.h.length) return;
-    const n = sim.take(c.cell, 400, 6) * 3;
+    const n = sim.yieldOf(sim.take(c.cell, 400 + sim.lv('blast') * 200, 6 + sim.lv('blast')));
     if (!n) return;
     sim.money -= cost;
     p.fuse = 6;

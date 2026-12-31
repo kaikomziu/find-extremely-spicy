@@ -52,7 +52,7 @@ export const oddMul = sim => 1 + Object.keys(ODD_SETS).filter(s => setDone(sim, 
 
 // 手で掴むたびに呼ぶ。出ないまま PITY 回掘ると必ず出る
 export function rollOdd(sim, pid, rnd = Math.random) {
-  if ((sim.oddWait = (sim.oddWait || 0) + 1) < PITY && rnd() >= CHANCE) return;
+  if ((sim.oddWait = (sim.oddWait || 0) + 1) < PITY && rnd() >= CHANCE * (1 + sim.lv('oddeye') * 0.25)) return;
   sim.oddWait = 0;
   const pool = ODD.filter(o => oddFits(sim, o));
   const weights = pool.map(o => WEIGHT[o.rare] * (sim.odd[o.id] ? 1 : 2.5));
@@ -81,6 +81,8 @@ export const BADGES = [
   B('deep3', '地下の住人', '地下3層に着く', 3, s => s.depth, 30000),
   B('deep8', '地底探検家', '地下8層に着く', 8, s => s.depth, 1000000),
   B('lord1', '主を剥がした者', '山の主を1体剥がしきる', 1, s => s.vent.lords, 100000),
+  B('legend1', '伝説への一歩', '伝説の山を1つ制覇する', 1, s => Object.keys(s.vent.crests).length, 1000000),
+  B('legendAll', '伝説の掘り師', '伝説の山を全部制覇する', 5, s => Object.keys(s.vent.crests).length, 100000000),
   B('pile10', '山くずし', '10個目の山にたどり着く', 10, s => s.tier + 1, 200000),
   B('sold1', '出荷はじめ', 'ポテチを1,000枚出荷する', 1000, s => s.stats.sold, 1000),
   B('sold2', '出荷の鬼', 'ポテチを100万枚出荷する', 1000000, s => s.stats.sold, 500000),

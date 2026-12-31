@@ -207,7 +207,16 @@ input:not([type=checkbox]){font:inherit;font-size:16px;padding:8px 12px;border-r
 #forgeList span{display:block;font-size:12px;opacity:.85}
 #gearBtn{font-size:13px}
 /* 縦長の画面では、上の目標バーが左の案内に重ならないように下げる */
-@media (orientation:portrait){#quest{top:40%;white-space:nowrap}}
+@media (orientation:portrait){#quest{top:58%;white-space:nowrap}}
+
+#legendList{display:flex;flex-direction:column;gap:8px}
+#legendList .order{display:flex;flex-direction:column;gap:4px}
+#officeBody .order button.seed{white-space:pre-line;text-align:left;width:100%;flex:1 0 100%}
+
+#upList{display:flex;flex-direction:column;gap:8px}
+#upList .order{display:flex;flex-direction:column;gap:4px}
+#upList .row{display:flex;gap:6px}
+#upList .row button{flex:1}
 
 /* 図鑑 */
 #bookTabs{padding:8px 14px 0;flex-wrap:wrap}
@@ -232,3 +241,19 @@ input:not([type=checkbox]){font:inherit;font-size:16px;padding:8px 12px;border-r
 #oddPop div{display:flex;flex-direction:column}
 #oddPop small{font-size:11px;opacity:.85}
 @keyframes fade{from{opacity:0}}
+
+/* 画面から直接開くボタン */
+#shortcuts{display:flex;flex-wrap:wrap;gap:6px;max-width:250px;margin-top:6px;pointer-events:auto}
+#shortcuts button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;width:54px;height:50px;padding:2px;font-size:18px;line-height:1.1;background:var(--glass);box-shadow:var(--shadow)}
+#shortcuts button[hidden]{display:none}
+#shortcuts[hidden]{display:none}
+#shortcuts small{font-size:9px;white-space:nowrap}
+#shortcuts kbd{position:absolute;top:1px;right:1px;font-size:8px}
+@media (pointer:coarse){#shortcuts kbd{display:none}}
+@media (max-height:500px){#shortcuts{position:fixed;left:50%;bottom:calc(6px + env(safe-area-inset-bottom));transform:translateX(-50%);flex-wrap:nowrap;max-width:none}#shortcuts button{width:48px;height:44px}}
+/* ☰ はいつも右上の角。ほかのボタンが増えても重ならないようにする */
+#menuBtn{position:fixed;right:10px;top:calc(10px + env(safe-area-inset-top));z-index:4}
+#topRight{right:62px}
+#actions{flex-wrap:wrap-reverse;align-content:flex-end;max-height:calc(100vh - 300px);max-height:calc(100dvh - 300px)}
+@media (max-height:500px){#actions{max-height:calc(100dvh - 130px)}}
+@media (max-height:500px){#sensor{left:50%;right:auto;transform:translateX(-50%);top:calc(66px + env(safe-area-inset-top));width:200px}}
