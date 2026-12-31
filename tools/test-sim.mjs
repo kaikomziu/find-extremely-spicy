@@ -396,4 +396,35 @@ hitLord(u, 1);
 assert(!u.vent.lord || u.vent.lord.hp < 59);
 assert.deepEqual(new Sim(JSON.parse(JSON.stringify(u.serialize()))).up, u.up);
 assert.equal(fmt(123456789012), '1235億');
+// v0.16.1 の修正
+{
+const fresh = () => { const s = new Sim(); s.quest.open = s.quest.done = true; return s; };
+const w = fresh();
+w.vent.lord = { hp: 100, max: 100, awake: true, shake: 9 };
+w.command('me', { c: 'tool', kind: 'dynamite', cell: 100 });
+assert.equal(w.vent.lord.hp, 100, '持っていないダイナマイトでは削れない');
+const g = fresh();
+g.addMachine('generator', 1, 8, 0);
+const gb = g.addMachine('belt', 0, 8, 1);
+gb.items.push({ k: 'spicy', type: 'habanero', n: 1, v: 1, p: 0.5 });
+const before = g.spicy.length;
+for (let i = 0; i < 100; i++) g.tick(0.1);
+assert(!gb.items.length && g.spicy.length === before + 1, '発電機の前で詰まらず山へ戻る');
+const d = fresh();
+d.command('me', { c: 'vent', a: 'daily' });
+d.command('me', { c: 'end', a: 'boss' });
+assert(!d.end.boss.active, '挑戦中はボス戦を始められない');
+const playDaily = () => {
+  if (!d.vent.daily) d.command('me', { c: 'vent', a: 'daily' });
+  d.vent.daily.scores.me = 100;
+  d.vent.daily.time = 0.05;
+  const m = d.money;
+  d.tick(0.1);
+  return d.money - m;
+};
+assert(playDaily() > 0 && playDaily() === 0, '今日の山の報酬は1日1回');
+const b2 = fresh();
+b2.command('me', { c: 'bring', col: {}, badges: { spicy1: true, bogus: true } });
+assert(b2.badges.spicy1 && !b2.badges.bogus);
+}
 console.log('OK');

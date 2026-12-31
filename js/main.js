@@ -101,7 +101,7 @@ let ghost = null;
 let aim = { pile: null, tile: null, spicy: null, shelf: false, spot: null, story: null, item: null };
 let holding = false;
 let below = false;            // 地下にいるか
-let milkWait = 0;             // 次に牛乳を投げられるまで
+let milkAt = 0;               // 次に牛乳を投げられる時刻
 let lastTile = null;
 let shake = 0, pillarTimer = 8, pillarLeft = 0, xrayLeft = 0, probeLeft = 0, probeWait = 0;
 const sent = { pos: 0, state: 0, pileVersion: -1, queue: [] };
@@ -119,10 +119,12 @@ function cmd(c) {
 
 // ---- 保存 ----
 const hasSave = () => !!localStorage.getItem(SAVE_KEY);
+// 保存する中身。手に持っているポテチも残す
+const snapshot = () => ({ ...sim.serialize(), held: { carry: me().carry, value: me().value } });
 function saveFactory() {
   if (!playing || isGuest()) return;
   try {
-    localStorage.setItem(publicRoom ? PUBLIC_KEY : SAVE_KEY, JSON.stringify(sim.serialize()));
+    localStorage.setItem(publicRoom ? PUBLIC_KEY : SAVE_KEY, JSON.stringify(snapshot()));
     // 自分の工場の棚の並びは、次の新しい工場にも引き継ぐ
     if (!publicRoom) { save.slots = [...sim.slots]; save.stand = sim.stand; store(); }
   }
@@ -137,6 +139,7 @@ function loadFactory() {
     if (!data.slots) withMyShelf(loaded);      // 前の版の保存は、自分の棚を引き継ぐ
     loaded.quest.holder = null;           // 脱出の途中で閉じたら、始祖は台座に戻る
     loaded.end.boss.active = false;
+    if (data.held) Object.assign(loaded.player(myId), data.held);
     return loaded;
   }
   catch (e) { console.warn('保存データを読めませんでした', e); return withMyShelf(new Sim()); }
@@ -182,10 +185,7 @@ function drawShelf() {
   drawBadges(sim);
   drawProgress(sim);
 }
-const drawOffice = () => office(sim, Object.keys(sim.col), c => cmd({ c: 'end', ...c }), () => {
-  cmd({ c: 'end', a: 'boss' });
-  closePanels();
-});
+const drawOffice = () => office(sim, Object.keys(sim.col), c => cmd({ c: 'end', ...c }), () => startBoss());
 
 // 建築バーは中身が変わったときだけ作り直す（毎回作り直すとタップが効かなくなる）
 function refreshBar() {
@@ -216,6 +216,10 @@ const toggleBuild = () => {
   else toast('先に技術ツリーで「コンベア図面」を取ろう');
 };
 
+function rememberBadges(badges) {
+  Object.assign((save.badges ??= {}), badges);
+  store();
+}
 function enter() {
   playing = true;
   $('title').hidden = true;
@@ -226,7 +230,9 @@ function enter() {
   pos.set((Math.random() - 0.5) * (net ? 3 : 0), 0, 7);
   yaw = 0; pitch = -0.12;
   resetViews();
-  cmd({ c: 'bring', col: save.count });
+  // 前の工場で取った実績は、新しい工場でも取得済みにする（賞金は1回だけ）
+  if (!isGuest()) rememberBadges(sim.badges);
+  cmd({ c: 'bring', col: save.count, badges: isGuest() ? undefined : save.badges });
   enterGuide(sim);
   resetStory();
   $('inviteBtn').hidden = !net;
@@ -274,8 +280,8 @@ function onEvent(e) {
   if (e.e === 'v') return ventEvent(e);
   if (e.e === 'up') { sfx.skill(); toast(`${e.name} Lv${e.level}`); return; }
   if (e.e === 'odd') return oddEvent(e);
-  if (e.e === 'badge') { const b = BADGES.find(x => x.id === e.id); sfx.skill(); toast(`🏅 実績「${b.name}」 +${yen(b.reward)}`); return; }
-  if (e.e === 'dailyEnd') { sfx.found(); toast(`📅 今日の山 終了！ ${recordDaily(e, myId, roster)}　報酬 +${yen(e.money)}`); return; }
+  if (e.e === 'badge') { const b = BADGES.find(x => x.id === e.id); if (!isGuest()) rememberBadges({ [e.id]: true }); sfx.skill(); toast(`🏅 実績「${b.name}」 +${yen(b.reward)}`); return; }
+  if (e.e === 'dailyEnd') { sfx.found(); toast(`📅 今日の山 終了！ ${recordDaily(e, myId, roster)}　${e.money ? `報酬 +${yen(e.money)}` : save.daily?.[e.date] ? '（報酬は1日1回）' : ''}`); return; }
   if (e.e === 'trap' || e.e === 'slide') return digEvent(e, mine);
   if (e.e === 'grab' && mine) { sfx.crunch(); hands.swing(); }
   else if (e.e === 'sell' && mine) { sfx.coin(); toast(`出荷 +${yen(e.money)}`); }
@@ -284,7 +290,7 @@ function onEvent(e) {
   else if (e.e === 'buy') { sfx.skill(); toast(`技術解禁：${e.name}${e.level > 1 ? ` Lv${e.level}` : ''}`); }
   else if (e.e === 'boom') { sfx.boom(); shake = 0.3; }
   else if (e.e === 'next') { toast(sim.depth ? `⛏ 地下${sim.depth}層に着いた：${MOUNTAINS[sim.mountain].name}` : `🚚 ${MOUNTAINS[sim.mountain].name}が搬入された！`); sfx.boom(); }
-  else if (e.e === 'lost') toast(`😱 ${byId(e.type).name}を出荷してしまった！山に戻って隠れた（スキャナーで防げる）`);
+  else if (e.e === 'lost') toast(e.gen ? `😱 ${byId(e.type).name}が発電機に入りかけた！山に戻って隠れた（スキャナーで防げる）` : `😱 ${byId(e.type).name}を出荷してしまった！山に戻って隠れた（スキャナーで防げる）`);
   else if (e.e === 'found') found(byId(e.type), e.by);
   else if (e.e === 'q') toast(e.text);
   else if (e.e === 'qs') questSound(e.kind);
@@ -337,8 +343,9 @@ function bossEvent(e) {
 }
 const nearTank = () => sim.vent.hazard === 'heat' && !below && TANKS.some(t => Math.hypot(pos.x - t.x, pos.z - t.z) < 2.2);
 function throwMilk() {
-  if (milkWait > 0) return;
-  milkWait = 0.35;
+  const now = performance.now();
+  if (now < milkAt) return;
+  milkAt = now + 350;
   hands.swing();
   bossView.throwMilk(camera.position, new THREE.Vector3(sim.end.boss.x, 2, sim.end.boss.z));
   // 当たりは届くころに知らせる
@@ -826,7 +833,7 @@ const guestHandlers = {
   onClose() {
     if (!publicRoom) return leave('ホストとの接続が切れました');
     // 今の工場を持ったまま、次の部屋を探す（先に入り直した人がホストになる）
-    try { localStorage.setItem(PUBLIC_KEY, JSON.stringify(sim.serialize())); }
+    try { localStorage.setItem(PUBLIC_KEY, JSON.stringify(snapshot())); }
     catch (e) { console.warn('工場を保存できませんでした', e); }
     leave('ホストが抜けたので、入り直しています…');
     setTimeout(() => { if (!playing) quickMatch(); }, 500 + Math.random() * 4000);
@@ -1031,6 +1038,9 @@ addEventListener('pointerup', e => {
 });
 
 function start(fresh) {
+  // はじめからでも、消す前の工場の実績は引き継ぐ
+  if (fresh) try { rememberBadges(JSON.parse(localStorage.getItem(SAVE_KEY))?.badges); }
+  catch (e) { console.warn('前の実績を読めませんでした', e); }
   sim = fresh ? new Sim() : loadFactory();
   sim.hostId = myId;
   enter();
@@ -1289,10 +1299,9 @@ renderer.setAnimationLoop(() => {
       if (daily) $('next').hidden = true;
       for (const id of ['officeBtn', 'bossBtn', 'farmBtn', 'legendBtn']) $(id).hidden = !sim.quest.done;
       $('shortcuts').hidden = !!build || below;
-      milkWait -= dt;
       $('storyBtn').hidden = !sim.quest.done;
-      updateStory(sim, { busy: panelOpen() || !!build || boss.active || below, open: () => openPanel('story') });
-      updateGuide(sim, sim.player(myId), { below, busy: panelOpen() || !!build || boss.active, open: () => openPanel('guide') });
+      updateStory(sim, { busy: panelOpen() || !!build || boss.active || below || !!daily, open: () => openPanel('story') });
+      updateGuide(sim, sim.player(myId), { below, busy: panelOpen() || !!build || boss.active || !!daily, open: () => openPanel('guide') });
       if (!$('office').hidden) drawOffice();
       if (below) { $('sensor').hidden = $('buildBtn').hidden = $('next').hidden = true; }
       if (!$('tech').hidden) techTree(sim, buyTech);

@@ -5,7 +5,7 @@ import { newEnd, endCommand, endTick, onShip, activeRecipe, rankMul } from './en
 import { extraTick, trophyCount } from './extra.js';
 import { newDig, mountainOf, MOUNTAINS, depthValue, digGrab, hasRelic, rollOffers, buryAll, buryStory, exposedItem, collect, checkTraps, tool, digTick } from './dig.js';
 import { newVent, ventPile, ventGrab, ventCommand, ventTick, ventFloors, gearOf, fossilMul, hitLord } from './venture.js';
-import { rollOdd, oddMul, checkBadges } from './collect.js';
+import { rollOdd, oddMul, checkBadges, BADGES } from './collect.js';
 import { crestCount, crestMul } from './legend.js';
 import { upMul, upLv, buyUpgrade, upgradeTick } from './upgrade.js';
 
@@ -260,6 +260,7 @@ export class Sim {
           const n = Math.floor(Number(c.col?.[s.id]));
           if (n > 0) this.col[s.id] = Math.max(this.col[s.id] || 0, Math.min(n, 9999));
         }
+        for (const b of BADGES) if (c.badges?.[b.id]) this.badges[b.id] = true;
         break;
       case 'shelf': {
         if (!int(c.slot) || c.slot < 0 || c.slot >= SLOTS || (c.id !== null && !this.col[c.id])) break;
@@ -278,7 +279,7 @@ export class Sim {
           // 伝説の山の罠は、時間が減る
           if (trial && this.vent.daily) {
             const before = this.buried.length;
-            checkTraps(this, pid, c.cell);
+            checkTraps(this, pid, c.cell, true);
             this.vent.daily.time -= (before - this.buried.length) * 8;
           }
           break;
@@ -331,8 +332,7 @@ export class Sim {
         break;
       case 'tool':
         if (this.vent.daily) break;
-        tool(this, pid, c);
-        hitLord(this, 8);
+        if (tool(this, pid, c)) hitLord(this, 8);
         break;
       case 'buy': {
         const t = TECH.find(x => x.id === c.id);
@@ -508,6 +508,12 @@ export class Sim {
       case 'excavator':
         return false;
       case 'generator':
+        // 燃やせないので山へ戻す（ベルトが詰まらないように）
+        if (item.k === 'spicy') {
+          this.hideSpicy(item.type);
+          this.events.push({ e: 'lost', type: item.type, gen: true });
+          return true;
+        }
         if (item.k !== 'chips' || m.fuel > 120) return false;
         m.fuel += item.n;
         return true;

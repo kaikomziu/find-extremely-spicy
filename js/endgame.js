@@ -112,7 +112,7 @@ export function endCommand(sim, pid, c) {
       break;
     case 'boss': {
       const b = e.boss;
-      if (b.active) break;
+      if (b.active || sim.vent.daily) break;    // 今日の山・伝説の山の最中は始められない
       Object.assign(b, { active: true, max: bossHp(b.level), hp: bossHp(b.level), x: 0, z: -5, tx: 6, tz: 4, time: BOSS_TIME + (sim.lv('boots') ? 60 : 0), rest: 3 });
       sim.events.push({ e: 'boss', kind: 'start' });
       break;

@@ -2,6 +2,7 @@
 // 状態は sim.vent にまとめて、部屋の全員で共有する
 import { LEGENDS, legendById, legendOpen } from './legend.js';
 import { upMul } from './upgrade.js';
+import { fmt } from './data.js';
 
 export const GEAR = [
   { name: '素手', icon: '🧤', radius: 2, mul: 1, desc: 'いつもの手。' },
@@ -108,7 +109,7 @@ export function ventCollect(sim, b, pid) {
     const n = (last ? 4 : 1) + sim.lv('vein');
     v.ore += n;
     sim.money += got;
-    say(sim, last ? `💎 鉱脈を掘り尽くした！ 鉱石+${n}・${got.toLocaleString()}円` : `🪨 鉱石を掘り出した（${v.ore}個）。次の塊が光った`, { coin: true });
+    say(sim, last ? `💎 鉱脈を掘り尽くした！ 鉱石+${n}・${fmt(got)}円` : `🪨 鉱石を掘り出した（${v.ore}個）。次の塊が光った`, { coin: true });
   } else if (b.kind === 'bone') {
     const f = FOSSILS.find(x => x.id === b.ref);
     (v.fossils[f.id] ??= [])[b.part] = true;
@@ -117,7 +118,7 @@ export function ventCollect(sim, b, pid) {
     const got = money(sim, b.both ? 12000 : 5000);
     sim.money += got;
     v.ore += b.both ? 4 : 2;
-    say(sim, `🥔 巨大な一枚が抜けた！${b.both ? '（息ぴったり）' : ''} +${got.toLocaleString()}円・鉱石+${b.both ? 4 : 2}`, { found: true, shake: true });
+    say(sim, `🥔 巨大な一枚が抜けた！${b.both ? '（息ぴったり）' : ''} +${fmt(got)}円・鉱石+${b.both ? 4 : 2}`, { found: true, shake: true });
   }
 }
 
@@ -166,7 +167,7 @@ export function hitLord(sim, dmg) {
   v.shard++;
   v.lord = null;
   sim.pileVersion++;
-  say(sim, `👑 山の主を剥がしきった！ +${got.toLocaleString()}円・主のかけら+1`, { found: true, shake: true });
+  say(sim, `👑 山の主を剥がしきった！ +${fmt(got)}円・主のかけら+1`, { found: true, shake: true });
 }
 
 // ---- 操作 ----
@@ -338,11 +339,13 @@ function endDaily(sim, win = false) {
     v.crests[legend] = true;
     const reward = first ? L.reward : Math.round(L.reward / 10);
     sim.money += reward;
-    say(sim, `👑 ${L.name}を制覇！ +${reward.toLocaleString()}円${first ? '・伝説の証+1' : ''}`, { found: true, shake: true });
+    say(sim, `👑 ${L.name}を制覇！ +${fmt(reward)}円${first ? '・伝説の証+1' : ''}`, { found: true, shake: true });
     return;
   }
   const total = Object.values(scores).reduce((a, b) => a + b, 0);
-  const got = money(sim, total * 3);
+  // 報酬は1日1回。何度でも遊べるが、お金は最初の1回だけ
+  const got = v.paid === date || !total ? 0 : money(sim, total * 3);
+  if (got) v.paid = date;
   sim.money += got;
   sim.pileVersion++;
   sim.events.push({ e: 'dailyEnd', date, scores, money: got });

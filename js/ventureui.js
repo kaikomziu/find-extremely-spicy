@@ -34,7 +34,7 @@ export function drawForge(sim, send) {
 export function drawDaily(sim, send, start) {
   const box = $('dailyBody'), date = jstDate();
   box.textContent = '';
-  box.append(el('p', `毎日、全員に同じ形の山が出ます。${DAILY_TIME / 60}分でどれだけ掘れるか。当たりの場所は +100点。\n今の山はそのまま残り、終わると戻ります。部屋で遊ぶと、みんなで点を比べられます。`));
+  box.append(el('p', `毎日、全員に同じ形の山が出ます。${DAILY_TIME / 60}分でどれだけ掘れるか。当たりの場所は +100点。報酬のお金は1日1回。\n今の山はそのまま残り、終わると戻ります。部屋で遊ぶと、みんなで点を比べられます。`));
   box.append(el('div', `今日（${date}）の自分の最高：${(save.daily?.[date] ?? 0).toLocaleString()} 点`));
   const past = Object.entries(save.daily ?? {}).filter(([d]) => d !== date).sort().reverse().slice(0, 7);
   for (const [d, n] of past) box.append(el('div', `${d}：${n.toLocaleString()} 点`));

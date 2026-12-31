@@ -118,14 +118,14 @@ export function collect(sim, b, pid) {
 }
 
 // 人が掘って罠が顔を出したら発動する
-export function checkTraps(sim, pid, cell) {
+export function checkTraps(sim, pid, cell, keep = false) {
   const near = c => Math.hypot(c % 56 - cell % 56, Math.floor(c / 56) - Math.floor(cell / 56)) <= 4;
   const hit = sim.buried.filter(b => b.kind === 'trap' && near(b.cell) && exposedItem(sim, b));
   if (!hit.length) return;
   sim.buried = sim.buried.filter(b => !hit.includes(b));
   const p = sim.player(pid);
   const safe = hasRelic(sim, 'glove') || sim.hasFx('obsidian');
-  const lost = safe ? 0 : sim.lv('helmet') ? Math.floor(p.carry / 2) : p.carry;
+  const lost = safe || keep ? 0 : sim.lv('helmet') ? Math.floor(p.carry / 2) : p.carry;
   if (lost) {
     p.value = Math.round(p.value * (1 - lost / p.carry));
     p.carry -= lost;
@@ -147,6 +147,7 @@ export function tool(sim, pid, c) {
     // 吹き飛んだ分は半値で回収される
     sim.earn(Math.round(n * 0.5 * sim.priceMul()), n);
     sim.events.push({ e: 'boom' });
+    return true;
   }
 }
 

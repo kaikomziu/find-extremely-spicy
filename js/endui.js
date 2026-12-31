@@ -68,7 +68,7 @@ function build(sim, found, send, startBoss) {
     const r = rankOf(e.fame);
     const next = RANKS[r + 1];
     body.append(el('p', 'fx', `評判：${RANKS[r].name}（${e.fame}${next ? ` / ${next.fame}` : ''}）　売値 ×${rankMul(e.fame).toFixed(2)}　達成 ${e.filled} 件`));
-    body.append(el('p', 'note steps', '① いつも通り出荷するだけで、条件の合う注文に数えられる\n② 数がそろうと、お金と評判がもらえる（評判が上がると売値アップ）\n※山が無い時は「次の山を搬入」'));
+    body.append(el('p', 'note steps', '① いつも通り出荷するだけで、条件の合う注文に数えられる\n② 数がそろうと、お金と評判がもらえる（評判が上がると売値アップ）\n※山が無い時は「次を掘る」'));
     for (const o of e.orders) {
       const c = el('div', 'order');
       c.append(el('b', '', `${o.client}　${KIND_NAME[o.kind]} ×${o.need}　${FLAVOR_NAME[o.f]}`), el('small', '', `報酬 ${yen(o.reward)}・評判 +${o.fame}`));
