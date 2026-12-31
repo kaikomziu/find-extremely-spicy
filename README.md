@@ -1,6 +1,6 @@
 # Find the Extremely spicy🔥
 
-ポテチの山から激辛ポテチを探しながら、工場を育てる一人称の Web ゲーム（Three.js）。現在 **v0.12.0**
+ポテチの山から激辛ポテチを探しながら、工場を育てる一人称の Web ゲーム（Three.js）。現在 **v0.13.0**
 
 ▶ **遊ぶ：https://kaikomziu.github.io/find-extremely-spicy/**
 
@@ -18,6 +18,7 @@
 9. 山には宝箱や掘り出し物、激辛の罠が埋まっている。技術の「採掘」でダイナマイトや透視ライトが使える
 10. 物語（第3章〜終章）も山を掘って進む。事務所（メニュー内・O キー）の注文などは、おまけ
 11. 鉱石で道具（スコップ・つるはし・削岩機）を鍛える。化石、巨大な一枚、地下3層ごとの山の主、モグラ・油・熱・暗闇の層、毎日の「今日の山」
+12. 📚図鑑を埋める：掘ると混ざって出る変わりポテチ24種（まとまりごとに売値+10%）と、賞金つきの実績16個
 
 | 操作 | PC | スマホ |
 |---|---|---|
@@ -49,12 +50,13 @@ python -m http.server 8793
 | `js/story.js` `js/storyui.js` `js/view/storyview.js` | 結末のあとの物語、会話の画面、小道具 |
 | `js/dig.js` `js/view/items.js` | 山の種類、下の層、埋蔵物、罠、道具 |
 | `js/venture.js` `js/ventureui.js` `js/view/ventureview.js` | 道具の育成、鉱脈と化石、山の主、層の仕掛け、今日の山 |
+| `js/collect.js` `js/collectui.js` | 図鑑の変わりポテチと実績 |
 | `js/extra.js` | 激辛畑と品評会 |
 | `js/guide.js` | 遊び方の案内と、解放されたときの説明 |
 | `js/endgame.js` `js/endui.js` | 結末のあとの遊びと、事務所の画面 |
 | `js/view/` | 倉庫・山・機械・手と作業員の3D |
 | `js/main.js` | 操作、画面の切り替え、マルチの進行 |
-| `js/ui.js` | HUD・技術ツリー・コレクション |
+| `js/ui.js` | HUD・技術ツリー・激辛の飾り棚 |
 | `js/data.js` | 版・激辛・技術ツリー・機械の数値 |
 | `js/net.js` `js/audio.js` `js/save.js` `js/chips.js` | 通信・効果音・保存・ポテチの形 |
 

@@ -5,6 +5,7 @@ import { newEnd, endCommand, endTick, onShip, activeRecipe, rankMul } from './en
 import { extraTick, trophyCount } from './extra.js';
 import { newDig, mountainOf, MOUNTAINS, depthValue, digGrab, hasRelic, rollOffers, buryAll, buryStory, exposedItem, collect, checkTraps, tool, digTick } from './dig.js';
 import { newVent, ventPile, ventGrab, ventCommand, ventTick, ventFloors, gearOf, fossilMul, hitLord } from './venture.js';
+import { rollOdd, oddMul, checkBadges } from './collect.js';
 
 export const GRID = 56, CELL = 0.28, LAYER = 0.09, CHIPS = 3;  // CHIPS = 1段あたりの枚数
 export const PILE_X = 0, PILE_Z = -5;
@@ -42,6 +43,9 @@ export class Sim {
     this.slots = Array(SLOTS).fill(null);     // 飾り棚（部屋の全員で共有）
     this.col = {};                            // 見つけた激辛と枚数（部屋の全員で共有）
     this.stand = 'plate';
+    this.odd = {};                            // 変わりポテチと枚数
+    this.badges = {};
+    this.oddWait = 0;
     Object.assign(this, newDig());
     this.vent = newVent();
     this.pileStart = 117000;
@@ -90,7 +94,7 @@ export class Sim {
   priceMul() {
     return (1 + this.lv('price') * 0.1) * (1 + this.lv('brand') * 0.25) * (1 + this.lv('export') * 0.5)
       * Math.pow(1.6, this.tier) * (this.hasFx('gold') ? 1.25 : 1) * rankMul(this.end.fame) * (1 + trophyCount(this) * 0.1) * (this.end.story.choice === 'share' ? 1.5 : 1)
-      * mountainOf(this).value * depthValue(this) * (this.hasFx('swamp') ? 1.2 : 1) * fossilMul(this);
+      * mountainOf(this).value * depthValue(this) * (this.hasFx('swamp') ? 1.2 : 1) * fossilMul(this) * oddMul(this);
   }
   beltSpeed() { return (0.8 + this.lv('motor') * 0.3) * (this.lv('express') ? 1.5 : 1) * (this.hasFx('bluefire') ? 1.2 : 1); }
   armRange(type) { return (type === 'excavator' ? 4.5 : 1.9) + this.lv('armreach') * 0.6; }
@@ -265,6 +269,7 @@ export class Sim {
         p.value += oily ? got * 2 : got;
         this.events.push({ e: 'grab', to: pid, n: got });
         checkTraps(this, pid, c.cell);
+        rollOdd(this, pid);
         break;
       }
       case 'sell': {
@@ -384,6 +389,8 @@ export class Sim {
     endTick(this, dt);
     extraTick(this, dt);
     digTick(this, dt);
+    // 実績は1秒ごとに調べれば十分
+    if ((this.badgeWait = (this.badgeWait ?? 0) + dt) >= 1) { this.badgeWait = 0; checkBadges(this); }
     if (this.quest.done && !this.spicy.length && !this.offers.length) this.offers = rollOffers();
     // 直営店の売上は1秒ごとにまとめて入れる
     if (this.lv('shop') && (this.shopWait = (this.shopWait ?? 0) + dt) >= 1) {
@@ -542,7 +549,7 @@ export class Sim {
     return {
       money: this.money, tier: this.tier, tech: this.tech, stats: this.stats, nextId: this.nextId,
       vent: this.vent, mountain: this.mountain, depth: this.depth, buried: this.buried, relics: this.relics, offers: this.offers,
-      h: withPile ? this.h : undefined, spicy: this.spicy, mv: this.machineVersion, quest: this.quest, end: this.end, slots: this.slots, col: this.col, stand: this.stand, pileStart: this.pileStart,
+      h: withPile ? this.h : undefined, spicy: this.spicy, mv: this.machineVersion, quest: this.quest, end: this.end, slots: this.slots, col: this.col, stand: this.stand, odd: this.odd, badges: this.badges, oddWait: this.oddWait, pileStart: this.pileStart,
       machines: [...this.machines.values()],
     };
   }
@@ -558,6 +565,9 @@ export class Sim {
     if (d.slots) this.slots = [...d.slots];
     this.col = { ...d.col };
     this.stand = d.stand ?? 'plate';
+    this.odd = { ...d.odd };
+    this.badges = { ...d.badges };
+    this.oddWait = d.oddWait ?? 0;
     this.vent = { ...newVent(), ...d.vent };
     this.mountain = d.mountain ?? 'plain';
     this.depth = d.depth ?? 0;

@@ -69,7 +69,7 @@
     <div class="bar"><i id="sensorBar"></i></div>
   </div>
   <div id="topRight">
-    <button id="techBtn">🌳 技術<kbd>T</kbd></button>
+    <button id="bookBtn" aria-label="図鑑">📚</button><button id="techBtn">🌳 技術<kbd>T</kbd></button>
     <button id="buildBtn" hidden>🔧 建築<kbd>B</kbd></button>
     <button id="inviteBtn" hidden>🔗 招待</button><button id="storyBtn" hidden aria-label="物語を読み返す">📖</button><button id="fsBtn" class="fsButton" aria-label="全画面">⛶</button><button id="menuBtn">☰</button>
   </div>
@@ -93,6 +93,7 @@
   </div>
 </div>
 <div id="toasts"></div>
+<div id="oddPop" hidden></div>
 
 <!-- 技術ツリー -->
 <section id="tech" class="panel" hidden>
@@ -102,13 +103,23 @@
 
 <!-- コレクション -->
 <section id="shelf" class="panel" hidden>
-  <header><h2>🏆 激辛コレクション</h2><label>台 <select id="standSel"></select></label><button data-close>✕ 閉じる</button></header>
+  <header><h2>📚 図鑑 <b id="bookRate"></b></h2><button data-close>✕ 閉じる</button></header>
+  <div id="bookTabs" class="tabs">
+    <button data-tab="spicy" data-label="🌶 激辛"></button>
+    <button data-tab="odd" data-label="🥔 変わり"></button>
+    <button data-tab="dug" data-label="⛏ 掘り出し物"></button>
+    <button data-tab="badge" data-label="🏅 実績"></button>
+  </div>
   <div class="scroll">
+    <div data-page="spicy">
+    <label>飾る台 <select id="standSel"></select></label>
     <p>台を選んでから、下の激辛を押すと飾れます。<b>飾っている間だけ効果が出ます。</b></p>
     <div id="slots"></div>
     <div id="inventory"></div>
-    <h3>⛏ 掘り出した物</h3>
-    <div id="relics"></div>
+    </div>
+    <div data-page="odd" hidden><p>手で掘っていると、ときどき混ざって出てきます。まとまりを1つそろえるごとに<b>売値+10%</b>。</p><div id="oddList"></div></div>
+    <div data-page="dug" hidden><div id="relics"></div></div>
+    <div data-page="badge" hidden><div id="badgeList"></div></div>
   </div>
 </section>
 
@@ -122,6 +133,7 @@
     <button id="forgeBtn" class="sub">⚒ 道具を鍛える</button>
     <button id="dailyBtn" class="sub">📅 今日の山</button>
     <button id="officeBtn" class="sub" hidden>🏢 事務所（おまけ）</button>
+    <button id="arrowBtn" class="sub"></button>
     <button id="mute" class="sub"></button>
     <button id="quit" class="sub">タイトルへ（自動で保存）</button>
   </div>

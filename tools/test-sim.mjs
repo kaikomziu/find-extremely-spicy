@@ -1,3 +1,4 @@
+import { rollOdd, oddMul, oddFits, ODD } from '../js/collect.js';
 // 中身だけを動かして確かめる： node tools/test-sim.mjs
 import assert from 'node:assert';
 import { Sim, cellAt, PILE_X, PILE_Z, GRID } from '../js/sim.js';
@@ -317,4 +318,20 @@ assert(y2.vent.daily, '途中で保存しても続きから');
 for (let k = 0; k < 1300; k++) y2.tick(0.1);
 assert(!y2.vent.daily && y2.money > 0);
 assert.equal(JSON.stringify([y2.h, y2.spicy, y2.buried]), before_h, '元の山に戻る');
+// 図鑑：掘り続けると変わりポテチが出て、実績の賞金は一度だけ
+const z = new Sim();
+for (let k = 0; k < 45; k++) rollOdd(z, 'me', () => 0.999);
+assert.equal(Object.values(z.odd).reduce((a, b) => a + b, 0), 1, '45回目には必ず出る');
+for (let k = 0; k < 4000; k++) rollOdd(z, 'me');
+assert(ODD.filter(o => oddFits(z, o)).every(o => z.odd[o.id]), '出る条件の物は集まりきる');
+assert(ODD.every(o => oddFits(z, o) || !z.odd[o.id]), '条件外の物は出ない');
+assert.equal(oddMul(z), 1.2);
+const zm = z.money;
+z.tick(1.1);
+assert(z.badges.odd12 && z.money > zm);
+const zm2 = z.money;
+z.tick(1.1);
+assert.equal(z.money, zm2);
+const z2 = new Sim(JSON.parse(JSON.stringify(z.serialize())));
+assert.deepEqual([z2.odd, z2.badges], [z.odd, z.badges]);
 console.log('OK');

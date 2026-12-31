@@ -12,6 +12,8 @@ import { buildBoss } from './view/bossview.js';
 import { office, resetOffice } from './endui.js';
 import { TANKS, MILK_MAX } from './endgame.js';
 import { UNDER_Y, HATCH, EXIT, walkable, objective, memoText, spots, dropCore } from './quest.js';
+import { oddById, BADGES } from './collect.js';
+import { drawOdd, drawBadges, drawProgress, bookTab, oddPop } from './collectui.js';
 import { $, toast, hud, buildBar, techTree, resetTree, collection, foundCard, yen } from './ui.js';
 import { hostRoom, joinRoom, probeRooms, PUBLIC_ROOMS, MAX_PLAYERS } from './net.js';
 import { MOUNTAINS, RELICS, exposedItem, dynamiteCost } from './dig.js';
@@ -157,7 +159,7 @@ function openPanel(id) {
   keys.clear();
   if (document.pointerLockElement) document.exitPointerLock();
   if (id === 'tech') { resetTree(); techTree(sim, buyTech); }
-  if (id === 'shelf') drawShelf();
+  if (id === 'shelf') { bookTab('spicy'); drawShelf(); }
   if (id === 'office') { resetOffice(); drawOffice(); }
   if (id === 'menu') {
     $('roomRow').hidden = !net;
@@ -167,9 +169,15 @@ function openPanel(id) {
 function closePanels() { for (const id of panels) $(id).hidden = true; }
 const buyTech = id => cmd({ c: 'buy', id });
 let shelfKey = '';
+const bookKey = () => JSON.stringify([sim.slots, sim.col, sim.stand, sim.relics, sim.vent.fossils, sim.odd, sim.badges]);
+for (const b of $('bookTabs').children) b.onclick = () => bookTab(b.dataset.tab);
+$('bookBtn').onclick = () => openPanel('shelf');
 function drawShelf() {
-  shelfKey = JSON.stringify([sim.slots, sim.col, sim.stand, sim.relics, sim.vent.fossils]);
+  shelfKey = bookKey();
   collection(sim, cmd);
+  drawOdd(sim);
+  drawBadges(sim);
+  drawProgress(sim);
 }
 const drawOffice = () => office(sim, Object.keys(sim.col), c => cmd({ c: 'end', ...c }), () => {
   cmd({ c: 'end', a: 'boss' });
@@ -260,6 +268,8 @@ function onEvent(e) {
   const mine = e.to === undefined || e.to === myId;
   if (e.e === 'relic' || e.e === 'chest') return digEvent(e, e.by === myId);
   if (e.e === 'v') return ventEvent(e);
+  if (e.e === 'odd') return oddEvent(e);
+  if (e.e === 'badge') { const b = BADGES.find(x => x.id === e.id); sfx.skill(); toast(`🏅 実績「${b.name}」 +${yen(b.reward)}`); return; }
   if (e.e === 'dailyEnd') { sfx.found(); toast(`📅 今日の山 終了！ ${recordDaily(e, myId, roster)}　報酬 +${yen(e.money)}`); return; }
   if (e.e === 'trap' || e.e === 'slide') return digEvent(e, mine);
   if (e.e === 'grab' && mine) { sfx.crunch(); hands.swing(); }
@@ -558,6 +568,12 @@ function showMountains() {
   add('down', `⬇ この下の層を掘る（地下${sim.depth + 1}層）`, '深いほど固いが高く売れて、珍しい物が出る。罠も増える。');
   sim.offers.forEach((k, i) => add(i, `🚚 ${MOUNTAINS[k].name}を運んでくる`, MOUNTAINS[k].desc));
 }
+// 2枚目からは静かに数だけ増える
+function oddEvent(e) {
+  if (!e.first) return;
+  sfx.found();
+  oddPop(oddById(e.id));
+}
 function ventEvent(e) {
   if (e.to !== undefined && e.to !== myId) return;
   if (e.coin) sfx.coin();
@@ -713,6 +729,9 @@ for (const b of document.querySelectorAll('[data-close]')) b.onclick = () => { c
 $('quit').onclick = () => leave();
 const muteLabel = () => { $('mute').textContent = save.mute ? '🔇 音を出す' : '🔊 音を消す'; };
 $('mute').onclick = () => { save.mute = !save.mute; store(); muteLabel(); };
+// 激辛の向きを指す紫の矢印は、好みで消せる
+const arrowLabel = () => { $('arrowBtn').textContent = save.noArrow ? '🟣 紫の矢印を出す' : '🟣 紫の矢印を消す'; };
+$('arrowBtn').onclick = () => { save.noArrow = !save.noArrow; store(); arrowLabel(); };
 // 招待：スマホは共有の画面、ほかはリンクをコピー
 function invite() {
   const url = `${location.origin}${location.pathname}?room=${net.code}`;
@@ -1107,7 +1126,7 @@ function sensor() {
   if (best && fxOn('mala')) {
     arrow.position.copy(camera.position).add(new THREE.Vector3(0, 0.17, -0.6).applyQuaternion(camera.quaternion));
     arrow.lookAt(arrow.position.clone().add(best.sub(camera.position)));
-    arrow.visible = true;
+    arrow.visible = !save.noArrow;
   }
 }
 
@@ -1254,7 +1273,7 @@ renderer.setAnimationLoop(() => {
       if (below) { $('sensor').hidden = $('buildBtn').hidden = $('next').hidden = true; }
       if (!$('tech').hidden) techTree(sim, buyTech);
       // ほかの人が棚を変えたら、開いている画面も直す
-      if (!$('shelf').hidden && shelfKey !== JSON.stringify([sim.slots, sim.col, sim.stand, sim.relics, sim.vent.fossils])) drawShelf();
+      if (!$('shelf').hidden && shelfKey !== bookKey()) drawShelf();
       if (build) refreshBar();
     }
   }
@@ -1275,6 +1294,7 @@ $('ver').textContent = VERSION;
 $('name').value = save.name ?? '';
 $('cont').hidden = !hasSave();
 muteLabel();
+arrowLabel();
 const invited = new URLSearchParams(location.search).get('room');
 if (invited) {
   $('multi').checked = true;
