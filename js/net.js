@@ -1,4 +1,9 @@
 // PeerJS での部屋づくり。ホストが中心になり、全員の操作をホストの順番で配る
+// 直接つながらない時は、Supabase の中継（relay.js）に切り替える
+import { relayHost, relayJoin, relayProbe } from './relay.js';
+
+// アドレスに ?relay を付けると、中継だけを使う（確認用）
+const forceRelay = new URLSearchParams(globalThis.location?.search).has('relay');
 const PREFIX = 'find-spicy-v1-';
 const CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const MAX_PLAYERS = 6;
@@ -38,25 +43,51 @@ export async function hostRoom(handlers, code = newCode()) {
     conn.on('close', leave);
     conn.on('error', leave);
   });
+  // 中継でも待つ。開けなくても、直接の接続はそのまま使える
+  let relay = null, closed = false;
+  const askers = new Map();
+  relayHost(code, {
+    full: () => conns.size >= MAX_PLAYERS - 1,
+    join: (id, conn) => conns.set(id, conn),
+    data: (id, msg) => { if (conns.has(id)) handlers.onData(id, msg); },
+    leave: id => { if (conns.delete(id)) handlers.onLeave(id); },
+    // 部屋の一覧を見ている人への返事
+    ask: (id, reply) => { askers.set(id, reply); handlers.onData(id, { t: 'info' }); askers.delete(id); },
+  }).then(r => { if (closed) r.close(); else relay = r; })
+    .catch(e => console.warn('中継の受付を開けませんでした', e));
   // 仲介サーバーから切れても、つなぎ直せば新しい人が入れる
   peer.on('disconnected', () => { if (!peer.destroyed) peer.reconnect(); });
   return {
     host: true, code,
-    send: (id, msg) => conns.get(id)?.send(msg),
+    send: (id, msg) => (askers.has(id) ? askers.get(id)(msg) : conns.get(id)?.send(msg)),
     // 返事のない人を外す
     kick: id => { conns.get(id)?.close(); if (conns.delete(id)) handlers.onLeave(id); },
     broadcast: (msg, except) => { for (const [id, c] of conns) if (id !== except) c.send(msg); },
-    close: () => peer.destroy(),
+    close: () => { closed = true; relay?.close(); peer.destroy(); },
   };
 }
 
 export async function joinRoom(code, handlers) {
+  let first = null;
+  if (!forceRelay) {
+    try { return await joinDirect(code, handlers); }
+    catch (e) {
+      if (e.type === 'peer-unavailable') throw e;    // そもそも部屋がない
+      first = e;
+      console.warn('直接つながらないので、中継を試します', e);
+    }
+  }
+  try { return await relayJoin(code, handlers); }
+  catch (e) { throw first ?? e; }
+}
+
+async function joinDirect(code, handlers) {
   const peer = await openPeer();
   return new Promise((ok, ng) => {
     const conn = peer.connect(PREFIX + code, { reliable: true });
     let opened = false, closed = false;
     const fail = e => { peer.destroy(); ng(e); };
-    const timer = setTimeout(() => fail(new Error('部屋に接続できませんでした')), 15000);
+    const timer = setTimeout(() => fail(new Error('部屋に接続できませんでした')), 8000);
     peer.on('error', e => { clearTimeout(timer); if (!opened) fail(e); });
     conn.on('open', () => {
       opened = true;
@@ -79,9 +110,19 @@ export async function probeRooms(codes, wait = 6000) {
     const found = new Map();
     const pending = new Set(codes);
     let timer = null;
-    const finish = () => {
+    let finished = false;
+    const finish = async () => {
+      if (finished) return;
+      finished = true;
       clearTimeout(timer);
       peer.destroy();
+      // 「部屋がない」とも返事がないとも言えない番号は、中継で聞く
+      const silent = forceRelay ? codes : [...pending];
+      if (silent.length) {
+        try {
+          for (const [code, info] of await relayProbe(silent)) found.set(code, { info, full: false });
+        } catch (e) { console.warn('中継で部屋を調べられませんでした', e); }
+      }
       ok(codes.filter(c => found.has(c)).map(code => ({ code, ...found.get(code) })));
     };
     const done = code => { if (pending.delete(code) && !pending.size) finish(); };

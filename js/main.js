@@ -822,6 +822,7 @@ const guestHandlers = {
       sim.hostId = msg.host;
       sim.players = msg.players;
       enter();
+      if (net?.relay) toast('中継サーバー経由でつながりました');
     } else if (!playing) return;
     else if (msg.t === 'state') {
       sim.load(msg.state);
@@ -859,7 +860,11 @@ async function tryJoin(code) {
   };
   let conn;
   try { conn = await joinRoom(code, handlers); }
-  catch (e) { if (e.type === 'peer-unavailable') return 'none'; throw e; }
+  catch (e) {
+    if (e.type === 'peer-unavailable') return 'none';
+    console.warn(e);
+    return 'unreachable';        // 部屋はあるようだが入れない。次の番号を試す
+  }
   net = conn;
   publicRoom = true;
   conn.send({ t: 'hello', name: save.name });
@@ -972,7 +977,7 @@ async function quickMatch() {
       }
       if (result === 'ok') { $('netMsg').textContent = ''; connecting = false; return; }
     }
-    $('netMsg').textContent = 'どの部屋も満員です。少し待ってからもう一度押してください';
+    $('netMsg').textContent = '入れる部屋がありませんでした。少し待ってからもう一度押してください';
   } catch (e) {
     console.warn(e);
     net = null;
